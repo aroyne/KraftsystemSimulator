@@ -315,62 +315,106 @@ def kraftvarme_virkningsgrader(scen, prod, navn):
     return kond["strom"] / kv["strom"], kv["fjernvarme"] / kv["strom"]
 
 
-def varmeplan(scen, prod, valg, fb, vaer, avfall_el_MW, kjerne_tilg=None):
+def varmeplan(scen, prod, valg, fb, vaer, avfall_el_MW, kjerne_tilg=None, strompris=None):
     """Hvem dekker fjernvarmen, time for time (før strømmarkedet).
 
-    Rekkefølge: avfall → spillvarme fra datasenter (varmepumpe) → sjøvannsvarmepumpe
-    → kraftvarme fra kull/gass (varmestyrt) → det som er igjen: elkjel/gasskjel.
+    Avfallet brukes alltid først (det må brennes uansett). Deretter brukes kildene i
+    rekkefølge etter hva en kWh varme koster denne timen, med strompris (NOK/kWh,
+    prognosen for timen):
+      - varmepumper (datasenter, sjøvann): strømpris / COP
+      - kraftvarme: (marginalkostnad for strømmen som kraftvarme − strømpris) / varme per strøm
+        (strømmen selges, så kraftvarme blir billig når strømmen er dyr)
+      - elkjel med varmelager og gasskjel («resten»): den billigste av strømpris / virkningsgrad
+        og gasskjelens kostnad. Elkjelen kjøper strøm i markedet; det den ikke dekker, tar gasskjelen.
+    Uten strompris brukes en fast rekkefølge: datasenter, sjøvann, kraftvarme, resten.
     Returnerer en ordbok med tidsserier (MW).
     """
     fv = scen["kraftsystem"]["fjernvarme"]
     vp = scen["varmepumper"]
     T_fjv = scen["termisk"]["fjernvarme_tur_C"]
-    rest = fb["fjernvarmebehov_MW"].values.copy()
-    n = len(rest)
-    plan = {"behov": rest.copy()}
+    behov = fb["fjernvarmebehov_MW"].values.copy()
+    n = len(behov)
+    plan = {"behov": behov.copy()}
 
     # Avfall: varmen følger strømmen (jevn drift); det som ikke trengs, blir spillvarme
     v = varmekraft.virkningsgrader(scen["termisk"], "avfall", True)
     avfall_varme = np.full(n, avfall_el_MW * v["fjernvarme"] / v["strom"])
-    plan["avfall"] = np.minimum(rest, avfall_varme)
+    plan["avfall"] = np.minimum(behov, avfall_varme)
     plan["avfall_spillvarme"] = avfall_varme - plan["avfall"]
-    rest -= plan["avfall"]
+    rest = behov - plan["avfall"]
+
+    p = np.zeros(n) if strompris is None else np.asarray(strompris)
+    kilder = {}  # navn → (kapasitet MW varme, kostnad NOK/kWh varme, MW strøm per MW varme (+ forbruk, − produksjon))
 
     # Spillvarme fra datasenteret, løftet til fjernvarmetemperatur med varmepumpe
-    plan["datasenter"] = np.zeros(n)
-    plan["el_datasenter"] = np.zeros(n)
     plan["cop_datasenter"] = 0.0
     if valg["datasenter_varme"]:
         cop = float(np.clip(vp["typer"]["sjovann"]["carnot_andel"]
                             * varmepumpe.carnot_cop(fv["datasenter_spillvarme_C"], T_fjv), vp["cop_min"], vp["cop_maks"]))
-        mulig = fb["spillvarme_datasenter_MW"].values * cop / (cop - 1)  # kilde + strøm
-        plan["datasenter"] = np.minimum(rest, mulig)
-        plan["el_datasenter"] = plan["datasenter"] / cop
+        kilder["datasenter"] = (fb["spillvarme_datasenter_MW"].values * cop / (cop - 1), p / cop, 1 / cop)
         plan["cop_datasenter"] = cop
-        rest -= plan["datasenter"]
 
     # Sjøvannsvarmepumpe
     cop_sjo = varmepumpe.cop("sjovann", vp, vaer)
-    plan["varmepumpe"] = np.minimum(rest, valg["varmepumpe_fjv_MW"])
-    plan["el_varmepumpe"] = plan["varmepumpe"] / cop_sjo
     plan["cop_varmepumpe"] = cop_sjo
-    rest -= plan["varmepumpe"]
+    if valg["varmepumpe_fjv_MW"] > 0:
+        kilder["varmepumpe"] = (np.full(n, float(valg["varmepumpe_fjv_MW"])), p / cop_sjo, 1 / cop_sjo)
 
-    # Kraftvarme fra kull og gass: varmestyrt, strømmen følger varmen
-    plan["kraftvarme_el"] = {}
+    # Kraftvarme: strømmen følger varmen
     for navn in ["kjernekraft", "kullkraft", "gasskraft"]:
-        plan[navn] = np.zeros(n)
         if navn == "kjernekraft":
             tilg = kjerne_tilg if kjerne_tilg is not None else np.zeros(n)  # null under revisjon
         else:
             tilg = np.full(n, prod[navn]["installert_MW"] * prod[navn]["tilgjengelighet"])
         if valg.get(f"{navn}_kraftvarme") and tilg.max() > 0:
-            _, varme_per_el = kraftvarme_virkningsgrader(scen, prod, navn)
-            maks = tilg * varme_per_el
-            plan[navn] = np.minimum(rest, maks)
-            plan["kraftvarme_el"][navn] = plan[navn] / varme_per_el
-            rest -= plan[navn]
-    plan["rest"] = np.clip(rest, 0, None)
+            faktor, varme_per_el = kraftvarme_virkningsgrader(scen, prod, navn)
+            marg = kostnader.marginalkostnad(prod, navn)
+            marg_kv = (marg["brensel"] + marg["co2"]) * faktor + marg["drift"] * (faktor if navn == "kjernekraft" else 1)
+            kilder[navn] = (tilg * varme_per_el, (marg_kv - p) / varme_per_el, -1 / varme_per_el)
+
+    # Resten: elkjel (med varmelager) og gasskjel
+    eta_kjel = prod["elkjel"]["virkningsgrad"]
+    rest_kap = valg["elkjel_MW"] * eta_kjel + valg["gasskjel_MW"]
+    rest_kost = np.full(n, np.inf)
+    if valg["elkjel_MW"] > 0:
+        rest_kost = np.minimum(rest_kost, p / eta_kjel)
+    if valg["gasskjel_MW"] > 0:
+        rest_kost = np.minimum(rest_kost, sum(kostnader.marginalkostnad(prod, "gasskjel").values()))
+
+    levert = {k: np.zeros(n) for k in kilder}
+    til_rest = np.zeros(n)
+    navn_liste = list(kilder)
+    for t in range(n):
+        R = rest[t]
+        if R <= 0:
+            continue
+        if strompris is None:
+            rekke = navn_liste
+            rest_forst = False
+        else:
+            rekke = sorted(navn_liste, key=lambda k: kilder[k][1][t])
+            rest_forst = True
+        brukt_rest = False
+        for k in rekke:
+            if rest_forst and not brukt_rest and kilder[k][1][t] > rest_kost[t]:
+                q = min(R, rest_kap)  # elkjel/gasskjel er billigere enn resten av kildene
+                til_rest[t] += q
+                R -= q
+                brukt_rest = True
+            q = min(R, kilder[k][0][t])
+            levert[k][t] = q
+            R -= q
+            if R <= 0:
+                break
+        til_rest[t] += max(R, 0.0)
+
+    for k in ["datasenter", "varmepumpe", "kjernekraft", "kullkraft", "gasskraft"]:
+        plan[k] = levert.get(k, np.zeros(n))
+    plan["el_datasenter"] = levert["datasenter"] * kilder["datasenter"][2] if "datasenter" in kilder else np.zeros(n)
+    plan["el_varmepumpe"] = levert["varmepumpe"] * kilder["varmepumpe"][2] if "varmepumpe" in kilder else np.zeros(n)
+    plan["kraftvarme_el"] = {k: -levert[k] * kilder[k][2] for k in ["kjernekraft", "kullkraft", "gasskraft"]
+                             if k in kilder}
+    plan["rest"] = til_rest
     return plan
 
 
@@ -585,26 +629,35 @@ def simuler(scen, fp, valg, vaer, kurver=False):
                        sum(kostnader.marginalkostnad(prod, navn).values()))
                 for navn in TERMISKE if prod[navn]["installert_MW"] > 0}
 
-    # Fjernvarme: varmepumpene bruker strøm; elkjelen er et fleksibelt varmelager
-    vplan = varmeplan(scen, prod, valg, fb, vaer, avfall_MW * scen["termisk"]["tilgjengelighet"],
-                      kjerne["tilg"] if kjerne else None)
+    # Fjernvarme. Runde 1 bruker en fast rekkefølge; runde 2 velger etter prisen fra runde 1
+    avfall_el = avfall_MW * scen["termisk"]["tilgjengelighet"]
+    kjerne_tilg = kjerne["tilg"] if kjerne else None
+    eta = prod["elkjel"]["virkningsgrad"]
+    gasskjel_pris = sum(kostnader.marginalkostnad(prod, "gasskjel").values())
+    vplan0 = varmeplan(scen, prod, valg, fb, vaer, avfall_el, kjerne_tilg)
+    fast0 = fast_last + vplan0["el_datasenter"] + vplan0["el_varmepumpe"] + fleks_fast
+    if valg["elkjel_MW"] > 0:
+        fast0 += np.minimum(vplan0["rest"] / eta, valg["elkjel_MW"])
+    har_varmevalg = valg["elkjel_MW"] > 0 or valg["varmepumpe_fjv_MW"] > 0 or valg["datasenter_varme"] or \
+        any(valg.get(f"{k}_kraftvarme") for k in ["kjernekraft", "kullkraft", "gasskraft"])
+
+    # Runde 1 (prognose): uten lagre, fleksibelt forbruk som fast last
+    if lagre or har_varmevalg:
+        uten = _kjor(n, fast0, vaerstyrt, kjerne, vannk, termiske, [], tak, np.zeros(n),
+                     tvunget=vplan0["kraftvarme_el"])
+        p_time = uten["pris"]
+        p1 = pd.Series(p_time[::-1]).rolling(ks["prisvindu_timer"], min_periods=1).mean().values[::-1]
+    else:
+        p_time = p1 = np.zeros(n)
+
+    vplan = varmeplan(scen, prod, valg, fb, vaer, avfall_el, kjerne_tilg, strompris=p_time) if har_varmevalg \
+        else vplan0
     el_fjv_fast = vplan["el_datasenter"] + vplan["el_varmepumpe"]
     fast_last += el_fjv_fast
-    gasskjel_pris = sum(kostnader.marginalkostnad(prod, "gasskjel").values())
     if valg["elkjel_MW"] > 0:
-        eta = prod["elkjel"]["virkningsgrad"]
         M = valg["varmelager_MWh"]
         lagre.append(Lager("elkjel", M, 0.0, 0.5 * M, np.full(n, valg["elkjel_MW"]), np.zeros(n), eta, 1.0,
                            vplan["rest"], alternativ=gasskjel_pris if valg["gasskjel_MW"] > 0 else None))
-        fleks_fast += np.minimum(vplan["rest"] / eta, valg["elkjel_MW"])
-
-    # Runde 1 (prognose): uten lagre, fleksibelt forbruk som fast last
-    if lagre:
-        uten = _kjor(n, fast_last + fleks_fast, vaerstyrt, kjerne, vannk, termiske, [], tak, np.zeros(n),
-                     tvunget=vplan["kraftvarme_el"])
-        p1 = pd.Series(uten["pris"][::-1]).rolling(ks["prisvindu_timer"], min_periods=1).mean().values[::-1]
-    else:
-        p1 = np.zeros(n)
     m = _kjor(n, fast_last, vaerstyrt, kjerne, vannk, termiske, lagre, tak, p1, kurver,
               tvunget=vplan["kraftvarme_el"])
 

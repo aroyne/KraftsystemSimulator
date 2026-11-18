@@ -83,6 +83,47 @@ def _tabell_html(na, fo, info=""):
     )
 
 
+def _verdi(x):
+    if isinstance(x, bool):
+        return "ja" if x else "nei"
+    if isinstance(x, float):
+        return f"{x:.4g}"
+    return str(x)
+
+
+def _endringer(ny, basis, prefiks=""):
+    """Linjer med forutsetninger som er endret fra basis: «sti = ny verdi (basis: gammel)»."""
+    if isinstance(ny, dict):
+        ut = []
+        for k, v in ny.items():
+            b = basis.get(k) if isinstance(basis, dict) else None
+            ut += _endringer(v, b, f"{prefiks}.{k}" if prefiks else str(k))
+        return ut
+    tall = (int, float, np.integer, np.floating)
+    if isinstance(ny, tall) and isinstance(basis, tall) and not isinstance(ny, bool):
+        if abs(float(ny) - float(basis)) <= 1e-9 * max(1.0, abs(float(basis))):
+            return []
+    elif ny == basis:
+        return []
+    return [f"  {prefiks} = {_verdi(ny)}  (basis: {_verdi(basis) if basis is not None else '–'})"]
+
+
+def _metadata(beskrivelse, aar, endringer):
+    """Linjene øverst i CSV-filen."""
+    from datetime import datetime
+    linjer = [f"Energia-simulatoren (FYS1030, UiO): {beskrivelse}",
+              f"Laget {datetime.now():%d.%m.%Y kl. %H:%M}",
+              f"Værår {aar} (værdata fra Meteorologisk institutt: Landvik og Ørland)"]
+    if endringer:
+        linjer.append("Forutsetninger som er endret fra basisscenarioet (scenario/energia_basis.yaml):")
+        linjer += endringer
+        linjer.append("Alt annet er som i basisscenarioet.")
+    else:
+        linjer.append("Alle forutsetninger er som i basisscenarioet (scenario/energia_basis.yaml).")
+    linjer.append("Hver rad er én time; tall i MW er derfor også MWh den timen.")
+    return linjer
+
+
 # ===========================================================================
 # Grunnklasse
 # ===========================================================================
@@ -144,6 +185,16 @@ class Panel:
     def info(self, res):
         return ""
 
+    def endringer(self):
+        """Forutsetninger som er endret fra basis (linjer til CSV-filen)."""
+        return []
+
+    def beskrivelse(self):
+        return self.filnavn().replace("_", " ")
+
+    def metadata(self):
+        return _metadata(self.beskrivelse(), self.aar.value, self.endringer())
+
     def gyldig(self):
         """Returnerer en feilmelding hvis innstillingene ikke kan brukes."""
         return None
@@ -191,12 +242,14 @@ class Panel:
 
     def _vis_nedlasting(self):
         navn = self.filnavn()
-        eksport.lagre_csv(self.resultat, f"{navn}.csv")
+        meta = self.metadata()
+        eksport.lagre_csv(self.resultat, f"{navn}.csv", metadata=meta)
         self.nedlasting.value = (
-            f"<p style='margin:4px 0 6px 0'>Data for hver time i året ({len(self.resultat)} rader):</p>"
-            + eksport.nedlastingslenke(self.resultat, f"{navn}.csv", "Last ned CSV for Excel", "excel")
+            f"<p style='margin:4px 0 6px 0'>Data for hver time i året ({len(self.resultat)} rader). "
+            "Øverst i filen står forutsetningene du har brukt (linjer som begynner med #).</p>"
+            + eksport.nedlastingslenke(self.resultat, f"{navn}.csv", "Last ned CSV for Excel", "excel", meta)
             + eksport.nedlastingslenke(self.resultat, f"{navn}_standard.csv",
-                                       "Last ned CSV (standardformat)", "standard")
+                                       "Last ned CSV (standardformat)", "standard", meta)
             + f"<p style='color:#9a9893;font-size:0.9em'>Filen er også lagret i mappen "
             f"<code>utdata/</code> som {navn}.csv</p>"
         )
@@ -287,8 +340,8 @@ class HusholdningPanel(Panel):
         p["isolasjon"] = self.isolasjon.value
         p["innetemperatur_C"] = self.innetemp.value
         for k, s in self.boligtyper.items():
-            p["boligtyper"][k]["andel"] = s.value
-        p["oppvarming"] = {k: s.value for k, s in self.oppvarming.items()}
+            p["boligtyper"][k]["andel"] = s.value / 100
+        p["oppvarming"] = {k: s.value / 100 for k, s in self.oppvarming.items()}
         p["varmtvann"]["liter_per_person_dogn"] = self.liter.value
         p["el_spesifikt"]["kWh_per_bolig_aar"] = self.el_spes.value
         p["solceller"]["andel_boliger"] = self.sol_andel.value / 100
@@ -319,6 +372,12 @@ class HusholdningPanel(Panel):
             "Mot temperatur": lambda r, f: plott.mot_temperatur(r),
             "Solceller": lambda r, f: plott.solceller_husholdning(r),
         }
+
+    def endringer(self):
+        return _endringer(self.parametre(), self.basis, "husholdninger")
+
+    def beskrivelse(self):
+        return "husholdninger"
 
     def filnavn(self):
         return f"husholdninger_{self.aar.value}_{self.isolasjon.value}"
@@ -498,6 +557,12 @@ class TeknologiPanel(Panel):
         else:
             P["Gjennom året"] = lambda r, f: plott.produksjon_aaret(r, farge, f"{tittel}: produksjon")
         return P
+
+    def endringer(self):
+        return _endringer(self.parametre(), self.prod_basis, "produksjon")
+
+    def beskrivelse(self):
+        return self.p_basis["navn"].lower()
 
     def filnavn(self):
         return f"{self.navn}_{self.aar.value}"
@@ -740,7 +805,7 @@ class TjenesteytingPanel(Panel):
         p["turisme"]["gjestedogn_per_aar"] = self.gjestedogn.value * 1e6
         for k, s in self.areal.items():
             p["byggtyper"][k]["m2_per_innbygger"] = s.value
-        p["oppvarming"] = {k: s.value for k, s in self.oppvarming.items()}
+        p["oppvarming"] = {k: s.value / 100 for k, s in self.oppvarming.items()}
         p["solceller"]["andel_bygg"] = self.sol_andel.value / 100
         return p
 
@@ -772,6 +837,12 @@ class TjenesteytingPanel(Panel):
                 "Strømforbruk per byggtype"),
             "Solceller": lambda r, f: plott.solceller_husholdning(r, "byggene"),
         }
+
+    def endringer(self):
+        return _endringer(self.parametre(), self.basis, "tjenesteyting")
+
+    def beskrivelse(self):
+        return "tjenesteyting og turisme"
 
     def filnavn(self):
         return f"tjenesteyting_{self.aar.value}"
@@ -858,6 +929,12 @@ class IndustriPanel(Panel):
             "Datasenter": lambda r, f: plott.pue_gjennom_aaret(r) if r["el_datasenter_MW"].sum() > 0
             else plott.tom_figur("Ikke noe datasenter valgt."),
         }
+
+    def endringer(self):
+        return _endringer(self.parametre(), self.basis, "industri")
+
+    def beskrivelse(self):
+        return "industri"
 
     def filnavn(self):
         return f"industri_{self.aar.value}"
@@ -957,6 +1034,16 @@ class SamletPanel(Panel):
             "Varighetskurve": lambda r, f: plott.varighetskurve(r, f),
             "Sektorer og topplast": lambda r, f: plott.topplast_bidrag(r),
         }
+
+    def endringer(self):
+        ut = []
+        for panel in self.hent_paneler().values():
+            if hasattr(panel, "endringer"):
+                ut += panel.endringer()
+        return ut
+
+    def beskrivelse(self):
+        return "samlet forbruk (transport som i basis)"
 
     def filnavn(self):
         return f"samlet_forbruk_{self.aar.value}"
@@ -1061,6 +1148,13 @@ class VarmepumpePanel(Panel):
             "COP mot temperatur": lambda r, f: plott.cop_mot_temperatur(r, self.andel.value, self.tur.value),
             "Energia: oppvarmingsløsninger": lambda r, f: plott.oppvarming_scenarier(r.attrs["scenarier"]),
         }
+
+    def endringer(self):
+        return [f"  varmepumpetype = {self.vp_basis['typer'][self.type.value]['navn']}"] + \
+            _endringer(self.parametre(), self.vp_basis, "varmepumper")
+
+    def beskrivelse(self):
+        return "varmepumper"
 
     def filnavn(self):
         return f"varmepumpe_{self.type.value}_{self.aar.value}"
@@ -1189,6 +1283,16 @@ class TermiskPanel(Panel):
             else plott.tom_figur("Velg kraftvarme for å levere fjernvarme."),
         }
 
+    def endringer(self):
+        linjer = [f"  kraftverk = {self.tp_basis['typer'][self.type.value]['navn']}",
+                  f"  drift = {'kraftvarme' if self.drift.value else 'kondenskraft'}"]
+        if self.type.value == "avfall":
+            linjer.append(f"  andel av avfallet som brennes = {round(100 * self.avfall_andel.value)} %")
+        return linjer + _endringer(self.parametre(), self.tp_basis, "termisk")
+
+    def beskrivelse(self):
+        return "termisk kraft"
+
     def filnavn(self):
         return f"varmekraft_{self.type.value}_{'kraftvarme' if self.drift.value else 'kondens'}_{self.aar.value}"
 
@@ -1267,6 +1371,12 @@ class TransportPanel(Panel):
             "Varighetskurve": lambda r, f: plott.varighetskurve(r, f),
             "Elbil mot fossilbil": fossil,
         }
+
+    def endringer(self):
+        return _endringer(self.parametre(), self.basis, "transport")
+
+    def beskrivelse(self):
+        return "transport"
 
     def filnavn(self):
         return f"transport_{self.aar.value}"
@@ -1430,8 +1540,8 @@ class KraftsystemPanel(Panel):
         b = res["fjernvarmebehov_MW"]
         self.fjv_info.value = (
             f"<span style='color:#52514e;font-size:0.92em'>Fjernvarmebehov (fra fanen Forbruk): {_tall(b.sum() / 1000)} GWh "
-            f"i året, høyst {_tall(b.max())} MW. Varmen brukes i rekkefølgen: avfall, datasenter, "
-            "varmepumpe, kraftvarme, elkjel, gasskjel.</span>")
+            f"i året, høyst {_tall(b.max())} MW. Avfallet brukes først; deretter den kilden som gir "
+            "billigst varme hver time, ut fra strømprisen.</span>")
         mwp = res.attrs["sol_tak_MWp"]
         self.sol_info.value = (f"<span style='color:#52514e;font-size:0.92em'>Sol på tak: {_tall(mwp)} MWp "
                                "(fra fanen Forbruk)</span>" if mwp > 0 else
@@ -1477,6 +1587,17 @@ class KraftsystemPanel(Panel):
             "Mangel og overskudd": lambda r, f: plott.mangel_og_overskudd(r),
             "Kostnader": lambda r, f: plott.systemkostnader(r.attrs["oversikt"], r["el_totalt_MW"].sum() / 1000),
         }
+
+    def endringer(self):
+        basis = dict(self.basisvalg, lading=self.scen["transport"]["personbiler"]["lading"])
+        linjer = _endringer(self.valg(), basis, "kraftsystem")
+        forbruk = getattr(self.hent_forbruk, "__self__", None)
+        if forbruk is not None:
+            linjer += forbruk.endringer()
+        return linjer
+
+    def beskrivelse(self):
+        return "eget kraftsystem (økt 4b)"
 
     def filnavn(self):
         return f"kraftsystem_{self.aar.value}"
@@ -1560,6 +1681,12 @@ class ForbruksPanel:
     def parametre(self):
         """Forbruksforutsetningene slik de er stilt inn: {sektor: parametre}."""
         return {k: p.parametre() for k, p in self.deler.items()}
+
+    def endringer(self):
+        ut = []
+        for p in self.deler.values():
+            ut += p.endringer()
+        return ut
 
     def gyldig(self):
         for p in self.deler.values():
@@ -1719,10 +1846,13 @@ class MarkedPanel:
               [k for k in r.columns if k.startswith("prod_") or k == "vannverdi_NOK_per_kWh"]
         utvalg = r[kol]
         navn = f"kraftmarked_{r.attrs['aar']}"
-        eksport.lagre_csv(utvalg, f"{navn}.csv")
+        meta = _metadata("kraftmarked (økt 4b)", r.attrs["aar"], system.endringer())
+        eksport.lagre_csv(utvalg, f"{navn}.csv", metadata=meta)
         self.nedlasting.value = (
-            eksport.nedlastingslenke(utvalg, f"{navn}.csv", "Last ned priser (CSV for Excel)", "excel")
-            + eksport.nedlastingslenke(utvalg, f"{navn}_standard.csv", "Last ned CSV (standardformat)", "standard"))
+            "<p style='margin:4px 0 6px 0'>Øverst i filen står forutsetningene (linjer som begynner med #).</p>"
+            + eksport.nedlastingslenke(utvalg, f"{navn}.csv", "Last ned priser (CSV for Excel)", "excel", meta)
+            + eksport.nedlastingslenke(utvalg, f"{navn}_standard.csv", "Last ned CSV (standardformat)", "standard",
+                                       meta))
 
     def widget(self):
         return w.VBox([
