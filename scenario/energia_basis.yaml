@@ -1,0 +1,92 @@
+# =============================================================================
+# Basisscenario for Energia
+# =============================================================================
+# Alle forutsetninger for simulatoren står i denne filen. Tallene er hentet fra
+# eller kalibrert mot norsk statistikk (SSB, NVE, byggteknisk forskrift TEK17).
+# Endrer du et tall her, endres standardverdien i notebookene.
+#
+# Enheter står i navnet: _m2 = kvadratmeter, _C = grader Celsius,
+# _W_per_m2K = watt per kvadratmeter per kelvin, osv.
+# =============================================================================
+
+husholdninger:
+
+  # --- Befolkning og boliger -------------------------------------------------
+  innbyggere: 250000
+  personer_per_bolig: 2.2          # norsk snitt (SSB)
+
+  boligtyper:
+    # andel av boligene, oppvarmet areal, og formfaktor for varmetap
+    # (en enebolig har mer yttervegg og tak per m² gulv enn en leilighet)
+    enebolig:  {andel: 0.50, areal_m2: 150, formfaktor: 1.15}
+    rekkehus:  {andel: 0.20, areal_m2: 110, formfaktor: 1.00}
+    leilighet: {andel: 0.30, areal_m2: 75,  formfaktor: 0.75}
+
+  # --- Bygningsfysikk ---------------------------------------------------------
+  isolasjon: TEK17                 # velg blant standardene under
+
+  isolasjonsstandarder:
+    # Varmetapstall: varmetap gjennom vegger, vinduer, tak og ventilasjon per m²
+    # gulvareal og per grad forskjell mellom inne og ute.
+    # Kalibrert slik at netto romoppvarming tilsvarer typiske norske verdier
+    # (omregnet fra Oslo-klima til Landvik-klima).
+    eldre:     {navn: "Eldre bolig (før 1980)", varmetapstall_W_per_m2K: 1.35}
+    "1980-2010": {navn: "Bolig fra 1980–2010",  varmetapstall_W_per_m2K: 0.98}
+    TEK17:     {navn: "Nybygg etter TEK17",     varmetapstall_W_per_m2K: 0.56}
+    passivhus: {navn: "Passivhus",              varmetapstall_W_per_m2K: 0.34}
+
+  innetemperatur_C: 21
+  internt_varmetilskudd_W_per_m2: 3.0   # varme fra mennesker, apparater og sol
+  termisk_tidskonstant_timer: 24        # hvor tregt bygningen reagerer på utetemperaturen
+
+  # --- Oppvarmingsløsninger (andel av romoppvarmingen) -----------------------
+  oppvarming:
+    panelovn: 0.40              # direkte elektrisk
+    luft_luft_varmepumpe: 0.35
+    bergvarme: 0.05             # væske-vann-varmepumpe, vannbåren varme
+    fjernvarme: 0.05
+    ved: 0.15
+
+  luft_luft_varmepumpe:
+    cop_ved_pluss7C: 3.5        # effektfaktor (varme ut / strøm inn) ved +7 °C
+    cop_ved_minus10C: 2.0       # ... og ved −10 °C
+    dekningsgrad: 0.7           # andel av boligens varmebehov pumpen dekker; resten panelovn
+
+  bergvarme:
+    cop_romoppvarming: 3.0
+    cop_varmtvann: 2.5
+
+  ved:
+    virkningsgrad: 0.75         # andel av energien i veden som blir varme i rommet
+
+  # --- Varmtvann ---------------------------------------------------------------
+  # Boliger med fjernvarme eller bergvarme får også varmtvannet derfra;
+  # de andre har elektrisk varmtvannsbereder.
+  varmtvann:
+    liter_per_person_dogn: 50
+    temperatur_C: 60
+    innlopsvann_snitt_C: 8       # kaldtvannet varierer gjennom året
+    innlopsvann_amplitude_C: 3   # kaldest i februar/mars, varmest i august/september
+    beredertap_kWh_per_dogn: 1.0 # varmetap fra tanken, per bereder
+
+  # --- El-spesifikt forbruk (lys, hvitevarer, elektronikk, matlaging) -------
+  el_spesifikt:
+    kWh_per_bolig_aar: 4000
+    sesongvariasjon: 0.15        # ±15 %: mer lys om vinteren
+
+  # --- Døgnprofiler (relative verdier per time, kl. 00 til 23) ---------------
+  # Skaleres automatisk slik at snittet er 1.
+  profiler:
+    el_spesifikt:
+      hverdag: [0.55, 0.50, 0.48, 0.47, 0.48, 0.55, 0.85, 1.15, 1.05, 0.85, 0.80, 0.80,
+                0.82, 0.80, 0.82, 0.95, 1.20, 1.45, 1.55, 1.50, 1.40, 1.25, 1.00, 0.75]
+      helg:    [0.65, 0.55, 0.50, 0.48, 0.47, 0.50, 0.60, 0.80, 1.05, 1.20, 1.20, 1.15,
+                1.15, 1.10, 1.05, 1.10, 1.25, 1.45, 1.50, 1.45, 1.35, 1.20, 1.00, 0.80]
+    varmtvann:
+      hverdag: [0.20, 0.15, 0.10, 0.10, 0.15, 0.60, 2.20, 2.40, 1.50, 0.80, 0.60, 0.60,
+                0.70, 0.60, 0.60, 0.80, 1.10, 1.40, 1.50, 1.50, 1.60, 1.50, 1.00, 0.50]
+      helg:    [0.30, 0.20, 0.15, 0.10, 0.10, 0.20, 0.40, 1.00, 1.80, 2.20, 1.90, 1.40,
+                1.10, 0.90, 0.80, 0.90, 1.10, 1.30, 1.40, 1.40, 1.50, 1.40, 1.00, 0.60]
+    oppvarming:                  # nattsenking og morgenoppvarming
+      alle:    [0.92, 0.92, 0.92, 0.92, 0.92, 0.98, 1.08, 1.08, 1.05, 1.02, 1.00, 1.00,
+                1.00, 1.00, 1.00, 1.00, 1.02, 1.04, 1.04, 1.04, 1.02, 1.00, 0.96, 0.94]
