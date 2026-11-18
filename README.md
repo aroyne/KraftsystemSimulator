@@ -36,3 +36,13 @@ og er lisensiert under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 For å laste ned data på nytt trengs en personlig nøkkel (client ID) fra Frost,
 lagret i filen `frost_client_id.txt` i rotmappen. Denne filen holdes utenfor git.
+Kjør deretter `python verktoy/hent_vaerdata.py`. Se [data/KILDER.md](data/KILDER.md).
+
+## Lisens
+
+- **Kode** (`energia/`, `verktoy/`): [MIT](LICENSE)
+- **Tekst, notebooks og scenariobeskrivelser** (`notebooks/`, `scenario/`, beskrivelsen av Energia):
+  [Creative Commons Navngivelse 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/deed.no)
+- **Værdata** (`data/`): © Meteorologisk institutt, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+© 2026 Anja Røyne, Universitetet i Oslo
