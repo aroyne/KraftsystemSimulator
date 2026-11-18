@@ -24,7 +24,7 @@ FARGER = {
 TEKNOLOGIFARGE = {
     "vannkraft": BLAA, "elvekraft": BLAA,
     "vind_land": TURKIS, "havvind": TURKIS,
-    "sol": GUL,
+    "sol": GUL, "sol_tak": GUL,
     "kjernekraft": FIOLETT,
     "kullkraft": MOERKGRAA, "gasskraft": ORANSJE, "gassturbin": ORANSJE,
 }
@@ -147,6 +147,41 @@ def mot_temperatur(res):
     ax.set_xlabel("Døgnmiddeltemperatur (°C)")
     ax.set_ylim(bottom=0)
     _stil(ax, "Strømforbruk mot utetemperatur (ett punkt per døgn)", "MW i snitt")
+    fig.tight_layout()
+    return fig
+
+
+def solceller_husholdning(res):
+    """Forbruk mot solproduksjon på takene: per måned og en sommeruke."""
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(9, 6.4), gridspec_kw={"height_ratios": [1, 1]})
+    if res["sol_tak_MW"].sum() == 0:
+        for ax in (ax1, ax2):
+            ax.axis("off")
+        ax1.text(0.5, 0.5, "Ingen solceller. Velg en andel boliger med solceller og kjør på nytt.",
+                 ha="center", va="center", color=MOERKGRAA, fontsize=11, transform=ax1.transAxes)
+        return fig
+
+    mnd = res[["el_totalt_MW", "sol_tak_MW"]].groupby(res.index.month).sum() / 1000
+    x = np.arange(12)
+    ax1.bar(x - 0.18, mnd["el_totalt_MW"], width=0.36, color=MOERKGRAA, label="Strømforbruk")
+    ax1.bar(x + 0.18, mnd["sol_tak_MW"], width=0.36, color=GUL, label="Solproduksjon")
+    ax1.set_xticks(x, MAANEDER)
+    _stil(ax1, "Forbruk og solproduksjon per måned", "GWh")
+    ax1.legend(frameon=False, ncol=2, loc="upper center")
+    ax1.set_ylim(0, max(mnd.max()) * 1.2)
+
+    start = pd.Timestamp(f"{res.index[0].year}-06-15")
+    u = _uke(res, start)
+    ax2.fill_between(u.index, u["egenforbruk_sol_MW"], color=GUL, linewidth=0,
+                     label="Solstrøm brukt i boligene")
+    ax2.fill_between(u.index, u["el_totalt_MW"], u["sol_tak_MW"],
+                     where=u["sol_tak_MW"] > u["el_totalt_MW"], interpolate=True, facecolor="#fbe3b0",
+                     hatch="///", edgecolor=GUL, linewidth=0, label="Overskudd sendt ut på nettet")
+    ax2.plot(u.index, u["el_totalt_MW"], color=SVART, linewidth=2, label="Strømforbruk")
+    ax2.set_ylim(0, max(u["sol_tak_MW"].max(), u["el_totalt_MW"].max()) * 1.2)
+    _stil(ax2, "En sommeruke (fra 15. juni)", "MW")
+    ax2.legend(frameon=False, ncol=3, loc="upper center", fontsize=9)
+    _datoakse(ax2)
     fig.tight_layout()
     return fig
 

@@ -16,11 +16,17 @@ husholdninger:
   personer_per_bolig: 2.2          # norsk snitt (SSB)
 
   boligtyper:
-    # andel av boligene, oppvarmet areal, og formfaktor for varmetap
-    # (en enebolig har mer yttervegg og tak per m² gulv enn en leilighet)
-    enebolig:  {andel: 0.50, areal_m2: 150, formfaktor: 1.15}
-    rekkehus:  {andel: 0.20, areal_m2: 110, formfaktor: 1.00}
-    leilighet: {andel: 0.30, areal_m2: 75,  formfaktor: 0.75}
+    # andel av boligene, oppvarmet areal, formfaktor for varmetap
+    # (en enebolig har mer yttervegg og tak per m² gulv enn en leilighet),
+    # og antall etasjer (bestemmer takflaten per bolig: areal / etasjer)
+    enebolig:  {andel: 0.50, areal_m2: 150, formfaktor: 1.15, etasjer: 1.5}
+    rekkehus:  {andel: 0.20, areal_m2: 110, formfaktor: 1.00, etasjer: 2}
+    leilighet: {andel: 0.30, areal_m2: 75,  formfaktor: 0.75, etasjer: 4}
+
+  # --- Solceller på taket (egenproduksjon) -------------------------------------
+  # Tekniske forutsetninger står under produksjon: sol_tak
+  solceller:
+    andel_boliger: 0.0             # basis: ingen solceller
 
   # --- Bygningsfysikk ---------------------------------------------------------
   isolasjon: TEK17                 # velg blant standardene under
@@ -160,6 +166,23 @@ produksjon:
     bakkerefleksjon: 0.2
     investering_MNOK_per_MW: 6.5
     fast_drift_MNOK_per_MW_aar: 0.10
+    variabel_NOK_per_kWh: 0.0
+    levetid_aar: 30
+
+  sol_tak:
+    navn: "Solceller på tak (boliger)"
+    # Størrelsen beregnes fra boligmassen i husholdningsscenarioet
+    andel_boliger_med_sol: 0.5      # eksempel: halvparten av boligene
+    utnyttbar_takandel: 0.5         # resten er nordvendt, i skygge, piper, takvinduer
+    kWp_per_m2: 0.20                # moderne paneler: ca. 200 W per m²
+    andel_sorvendt: 0.4             # resten halvt øst- og halvt vestvendt
+    helning_grader: 30              # typisk takvinkel
+    ytelsesfaktor: 0.80
+    temperaturkoeffisient_per_C: 0.004
+    oppvarming_C_per_W_per_m2: 0.035     # dårligere kjøling enn på bakken
+    bakkerefleksjon: 0.2
+    investering_MNOK_per_MW: 12     # ca. 12 kr per watt for et villaanlegg
+    fast_drift_MNOK_per_MW_aar: 0.15
     variabel_NOK_per_kWh: 0.0
     levetid_aar: 30
 

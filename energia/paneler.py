@@ -215,7 +215,9 @@ class HusholdningPanel(Panel):
     """Panel for husholdningssektoren. Siste resultat ligger i .resultat."""
 
     def __init__(self, scenarionavn="energia_basis", **kw):
-        self.basis = scenario.last_scenario(scenarionavn)["husholdninger"]
+        s = scenario.last_scenario(scenarionavn)
+        self.basis = s["husholdninger"]
+        self.sol_tak = s["produksjon"]["sol_tak"]
         super().__init__(**kw)
 
     def _lag_kontroller(self):
@@ -235,13 +237,15 @@ class HusholdningPanel(Panel):
             s.observe(lambda _: self._oppdater_summer(), "value")
         self.liter = _skyv("Varmtvann (liter/person/døgn)", 20, 100, 5)
         self.el_spes = _skyv("Lys og apparater (kWh/bolig/år)", 2000, 8000, 250)
+        self.sol_andel = _skyv("Boliger med solceller (%)", 0, 100, 5)
 
     def kolonner(self):
         return [
             [_overskrift("Klima og boliger"), self.aar, self.isolasjon, self.innetemp,
              _overskrift("Boligtyper"), *self.boligtyper.values(), self.sum_boliger],
             [_overskrift("Oppvarming"), *self.oppvarming.values(), self.sum_oppvarming,
-             _overskrift("Annet forbruk"), self.liter, self.el_spes],
+             _overskrift("Annet forbruk"), self.liter, self.el_spes,
+             _overskrift("Solceller på taket"), self.sol_andel],
         ]
 
     def _oppdater_summer(self):
@@ -264,6 +268,7 @@ class HusholdningPanel(Panel):
             s.value = round(100 * p["oppvarming"][k])
         self.liter.value = p["varmtvann"]["liter_per_person_dogn"]
         self.el_spes.value = p["el_spesifikt"]["kWh_per_bolig_aar"]
+        self.sol_andel.value = round(100 * p["solceller"]["andel_boliger"])
         self._oppdater_summer()
 
     def parametre(self):
@@ -276,6 +281,7 @@ class HusholdningPanel(Panel):
         p["oppvarming"] = {k: s.value for k, s in self.oppvarming.items()}
         p["varmtvann"]["liter_per_person_dogn"] = self.liter.value
         p["el_spesifikt"]["kWh_per_bolig_aar"] = self.el_spes.value
+        p["solceller"]["andel_boliger"] = self.sol_andel.value / 100
         return p
 
     def gyldig(self):
@@ -284,7 +290,7 @@ class HusholdningPanel(Panel):
             return "Andelene kan ikke alle være 0 %."
 
     def beregn(self, vaer):
-        return husholdninger.beregn(self.parametre(), vaer)
+        return husholdninger.beregn(self.parametre(), vaer, self.sol_tak)
 
     def nokkeltall(self, res):
         return husholdninger.nokkeltall(res)
@@ -301,6 +307,7 @@ class HusholdningPanel(Panel):
             "Sommeruke": lambda r, f: plott.sommeruke(r),
             "Per måned": lambda r, f: plott.maanedlig(r),
             "Mot temperatur": lambda r, f: plott.mot_temperatur(r),
+            "Solceller": lambda r, f: plott.solceller_husholdning(r),
         }
 
     def filnavn(self):
@@ -339,6 +346,15 @@ class TeknologiPanel(Panel):
         elif n == "sol":
             S["installert_MW"] = _skyv("Installert effekt (MWp)", 0, 2000, 10)
             S["helning_grader"] = _skyv("Helning på panelene (°)", 0, 90, 5)
+        elif n == "sol_tak":
+            def andel(tekst):
+                s = _skyv(tekst, 0, 1, 0.05, heltall=False)
+                s.readout_format = ".0%"
+                return s
+            S["andel_boliger_med_sol"] = andel("Boliger med solceller")
+            S["utnyttbar_takandel"] = andel("Andel av taket som brukes")
+            S["andel_sorvendt"] = andel("Andel sørvendte tak")
+            S["helning_grader"] = _skyv("Takvinkel (°)", 0, 60, 5)
         elif n == "vannkraft":
             S["nedborfelt_km2"] = _skyv("Nedbørfelt (km²)", 100, 15000, 100)
             S["installert_MW"] = _skyv("Turbineffekt (MW)", 0, 6000, 50)
@@ -412,7 +428,12 @@ class TeknologiPanel(Panel):
         if n in ("vind_land", "havvind"):
             t["Snittvind i navhøyde (m/s)"] = res["vind_navhoyde_m_per_s"].mean()
             t["Timer med under 5 % effekt"] = float((res["produksjon_MW"] < 0.05 * inst).sum()) if inst else 0.0
-        if n == "sol":
+        if n == "sol_tak":
+            p = res.attrs["p"]
+            boliger = sum(b["antall"] for b in p["boliger"].values())
+            t["Boliger med solceller"] = boliger * p["andel_boliger_med_sol"]
+            t["Takflate med paneler (km²)"] = inst * 1000 / p["kWp_per_m2"] / 1e6
+        if n in ("sol", "sol_tak"):
             t["Produksjon per kWp (kWh)"] = GWh * 1e6 / (inst * 1000) if inst else float("nan")
             t["Timer med under 5 % effekt"] = float((res["produksjon_MW"] < 0.05 * inst).sum()) if inst else 0.0
         if n in ("vannkraft", "elvekraft"):
@@ -454,8 +475,8 @@ class TeknologiPanel(Panel):
             P["Sommeruke"] = sommeruke(*v)
             P["Per måned"] = lambda r, f: plott.produksjon_maaned(r, farge)
             P["Vind og effektkurve"] = lambda r, f: plott.vind_og_effektkurve(r, r.attrs["p"])
-        elif n == "sol":
-            v = ("innstraling_panel_W_per_m2", "Innstråling på panelet", "W/m²")
+        elif n in ("sol", "sol_tak"):
+            v = ("innstraling_panel_W_per_m2", "Innstråling på sørvendt panel", "W/m²")
             P["Vinteruke"] = vinteruke(*v)
             P["Sommeruke"] = sommeruke(*v)
             P["Per måned"] = lambda r, f: plott.produksjon_maaned(r, farge)
@@ -548,14 +569,16 @@ class ProduksjonPanel:
     """Velg én teknologi om gangen, pluss en fane som sammenligner kostnadene."""
 
     VALG = [
-        ("Vind på land", "vind_land"), ("Havvind", "havvind"), ("Sol", "sol"),
+        ("Vind på land", "vind_land"), ("Havvind", "havvind"), ("Solpark", "sol"),
+        ("Sol på tak", "sol_tak"),
         ("Vannkraft", "vannkraft"), ("Elvekraft", "elvekraft"), ("Kjernekraft", "kjernekraft"),
         ("Kullkraft", "kullkraft"), ("Gasskraft", "gasskraft"), ("Gassturbin", "gassturbin"),
         ("Sammenlign kostnader", "_kostnader"),
     ]
 
     def __init__(self, scenarionavn="energia_basis"):
-        self.prod_basis = scenario.last_scenario(scenarionavn)["produksjon"]
+        from energia import produksjon
+        self.prod_basis = produksjon.fra_scenario(scenario.last_scenario(scenarionavn))
         self.paneler = {}
         self.sammenligning = Kostnadssammenligning(self.parametre)
         self.velger = w.ToggleButtons(options=self.VALG, value="vind_land",

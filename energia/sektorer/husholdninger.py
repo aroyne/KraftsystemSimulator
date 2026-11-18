@@ -22,6 +22,8 @@ Siden hver rad er én time, er tallet i MW også energien i megawattimer (MWh).
 import numpy as np
 import pandas as pd
 
+from energia.produksjon import sol
+
 VANN_VARMEKAPASITET_kWh_per_liter_K = 4.186 / 3600  # 4,186 kJ/(kg·K), 1 liter ≈ 1 kg
 
 KOLONNER = {
@@ -33,6 +35,10 @@ KOLONNER = {
     "varmebehov_varmtvann_MW": "Varmebehov, varmtvann",
     "fjernvarme_MW": "Fjernvarme levert",
     "ved_MW": "Ved (brenselsenergi)",
+    "sol_tak_MW": "Solproduksjon på takene",
+    "egenforbruk_sol_MW": "Solstrøm brukt i boligene",
+    "overskudd_sol_MW": "Solstrøm sendt ut på nettet",
+    "el_fra_nettet_MW": "Strøm hentet fra nettet",
 }
 
 
@@ -79,11 +85,13 @@ def cop_luft_luft(temperatur, p):
     return np.clip(cop, 1.0, 5.0)  # aldri dårligere enn en panelovn
 
 
-def beregn(p, vaer):
+def beregn(p, vaer, sol_tak=None):
     """Beregner husholdningenes energibruk for hver time i et værår.
 
-    p:    husholdningsdelen av scenarioet (scenario["husholdninger"])
-    vaer: tabell fra klima.hent_vaeraar()
+    p:       husholdningsdelen av scenarioet (scenario["husholdninger"])
+    vaer:    tabell fra klima.hent_vaeraar()
+    sol_tak: tekniske forutsetninger for solceller (scenario["produksjon"]["sol_tak"]);
+             trengs bare hvis p["solceller"]["andel_boliger"] > 0
 
     Returnerer en tabell med én rad per time og kolonnene i KOLONNER (MW),
     pluss utetemperaturen.
@@ -156,7 +164,25 @@ def beregn(p, vaer):
     resultat["el_totalt_MW"] = resultat[["el_oppvarming_MW", "el_varmtvann_MW", "el_spesifikt_MW"]].sum(
         axis=1
     )
+
+    # --- 4. Solceller på taket -------------------------------------------------
+    # Regnet samlet for alle boligene: overskudd i ett hus kan brukes av naboen.
+    andel_sol = p.get("solceller", {}).get("andel_boliger", 0.0)
+    sol_MWp = 0.0
+    sol_MW = np.zeros(len(tid))
+    if andel_sol > 0:
+        if sol_tak is None:
+            raise ValueError("Solceller krever tekniske forutsetninger (sol_tak).")
+        sol_MWp = sol.installert_paa_tak_MW(sol_tak, sol.takflater(p), andel_sol)
+        per_MWp, _ = sol.tak_per_MWp(sol_tak, vaer)
+        sol_MW = per_MWp.values * sol_MWp
+    resultat["sol_tak_MW"] = sol_MW
+    resultat["egenforbruk_sol_MW"] = np.minimum(resultat["el_totalt_MW"], sol_MW)
+    resultat["overskudd_sol_MW"] = sol_MW - resultat["egenforbruk_sol_MW"]
+    resultat["el_fra_nettet_MW"] = resultat["el_totalt_MW"] - resultat["egenforbruk_sol_MW"]
+
     resultat.attrs.update(bolig)
+    resultat.attrs["sol_MWp"] = sol_MWp
     resultat.attrs["innbyggere"] = p["innbyggere"]
     return resultat
 
@@ -165,6 +191,7 @@ def nokkeltall(res):
     """De viktigste tallene for et simulert år, som en ordbok."""
     topp_tid = res["el_totalt_MW"].idxmax()
     el_GWh = res["el_totalt_MW"].sum() / 1000
+    sol_GWh = res["sol_tak_MW"].sum() / 1000
     return {
         "Strømforbruk (GWh/år)": el_GWh,
         "  – romoppvarming (GWh)": res["el_oppvarming_MW"].sum() / 1000,
@@ -178,4 +205,10 @@ def nokkeltall(res):
         "Varmebehov, romoppvarming (GWh)": res["varmebehov_rom_MW"].sum() / 1000,
         "Fjernvarme (GWh)": res["fjernvarme_MW"].sum() / 1000,
         "Ved (GWh)": res["ved_MW"].sum() / 1000,
+        "Solceller på tak (MWp)": res.attrs["sol_MWp"],
+        "Solproduksjon (GWh)": sol_GWh,
+        "  – brukt i boligene (%)": 100 * res["egenforbruk_sol_MW"].sum() / 1000 / sol_GWh
+        if sol_GWh > 0 else float("nan"),
+        "Strøm hentet fra nettet (GWh)": res["el_fra_nettet_MW"].sum() / 1000,
+        "Høyeste uttak fra nettet (MW)": res["el_fra_nettet_MW"].max(),
     }
