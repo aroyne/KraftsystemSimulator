@@ -22,6 +22,7 @@ Siden hver rad er én time, er tallet i MW også energien i megawattimer (MWh).
 import numpy as np
 import pandas as pd
 
+from energia import varmepumpe
 from energia.produksjon import sol
 
 VANN_VARMEKAPASITET_kWh_per_liter_K = 4.186 / 3600  # 4,186 kJ/(kg·K), 1 liter ≈ 1 kg
@@ -77,21 +78,14 @@ def boligmasse(p):
     return {"antall_boliger": antall, "areal_m2": areal, "varmetap_W_per_K": varmetap_W_per_K}
 
 
-def cop_luft_luft(temperatur, p):
-    """Effektfaktor for luft-luft-varmepumpe: synker når det blir kaldere ute."""
-    c = p["luft_luft_varmepumpe"]
-    stigning = (c["cop_ved_pluss7C"] - c["cop_ved_minus10C"]) / 17
-    cop = c["cop_ved_pluss7C"] + stigning * (temperatur - 7)
-    return np.clip(cop, 1.0, 5.0)  # aldri dårligere enn en panelovn
-
-
-def beregn(p, vaer, sol_tak=None):
+def beregn(p, vaer, sol_tak=None, vp=None):
     """Beregner husholdningenes energibruk for hver time i et værår.
 
     p:       husholdningsdelen av scenarioet (scenario["husholdninger"])
     vaer:    tabell fra klima.hent_vaeraar()
     sol_tak: tekniske forutsetninger for solceller (scenario["produksjon"]["sol_tak"]);
              trengs bare hvis p["solceller"]["andel_boliger"] > 0
+    vp:      varmepumpeforutsetninger (scenario["varmepumper"]); basis hvis ikke oppgitt
 
     Returnerer en tabell med én rad per time og kolonnene i KOLONNER (MW),
     pluss utetemperaturen.
@@ -110,12 +104,17 @@ def beregn(p, vaer, sol_tak=None):
     varme_rom_MW = varme_rom_MW * _dognprofil(tid, p["profiler"]["oppvarming"])
 
     andel = _normaliser(p["oppvarming"])
-    cop_ll = cop_luft_luft(T_ute, p)
+    if vp is None:
+        from energia import scenario
+        vp = scenario.last_scenario()["varmepumper"]
+    cop_ll = varmepumpe.cop(p["luft_luft_varmepumpe"]["type"], vp, vaer)
+    cop_berg = varmepumpe.cop(p["bergvarme"]["type"], vp, vaer)
+    cop_berg_vv = varmepumpe.cop(p["bergvarme"]["type"], vp, vaer, p["bergvarme"]["turtemperatur_varmtvann_C"])
     dekning = p["luft_luft_varmepumpe"]["dekningsgrad"]
     el_oppvarming = varme_rom_MW * (
         andel["panelovn"]
         + andel["luft_luft_varmepumpe"] * (dekning / cop_ll + (1 - dekning))
-        + andel["bergvarme"] / p["bergvarme"]["cop_romoppvarming"]
+        + andel["bergvarme"] / cop_berg
     )
     fjernvarme = varme_rom_MW * andel["fjernvarme"]
     ved = varme_rom_MW * andel["ved"] / p["ved"]["virkningsgrad"]
@@ -137,7 +136,7 @@ def beregn(p, vaer, sol_tak=None):
     el_varmtvann = (
         varme_vv_MW * andel_bereder
         + beredertap_MW
-        + varme_vv_MW * andel["bergvarme"] / p["bergvarme"]["cop_varmtvann"]
+        + varme_vv_MW * andel["bergvarme"] / cop_berg_vv
     )
     fjernvarme = fjernvarme + varme_vv_MW * andel["fjernvarme"]
 
@@ -181,6 +180,7 @@ def beregn(p, vaer, sol_tak=None):
     resultat["overskudd_sol_MW"] = sol_MW - resultat["egenforbruk_sol_MW"]
     resultat["el_fra_nettet_MW"] = resultat["el_totalt_MW"] - resultat["egenforbruk_sol_MW"]
 
+    resultat["cop_luft_luft"] = cop_ll
     resultat.attrs.update(bolig)
     resultat.attrs["sol_MWp"] = sol_MWp
     resultat.attrs["innbyggere"] = p["innbyggere"]

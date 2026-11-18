@@ -53,14 +53,15 @@ husholdninger:
     fjernvarme: 0.05
     ved: 0.15
 
+  # Varmepumpenes effektfaktor (COP) beregnes fra Carnot (se varmepumper lenger ned):
+  # COP = andel av Carnot × T_varm / (T_varm − T_kald)
   luft_luft_varmepumpe:
-    cop_ved_pluss7C: 3.5        # effektfaktor (varme ut / strøm inn) ved +7 °C
-    cop_ved_minus10C: 2.0       # ... og ved −10 °C
+    type: luft_luft
     dekningsgrad: 0.7           # andel av boligens varmebehov pumpen dekker; resten panelovn
 
   bergvarme:
-    cop_romoppvarming: 3.0
-    cop_varmtvann: 2.5
+    type: bergvarme             # gulvvarme, 35 °C
+    turtemperatur_varmtvann_C: 60
 
   ved:
     virkningsgrad: 0.75         # andel av energien i veden som blir varme i rommet
@@ -99,6 +100,220 @@ husholdninger:
 
 
 # =============================================================================
+# Varmepumper
+# =============================================================================
+# COP = andel av Carnot × T_varm / (T_varm − T_kald), temperaturer i kelvin.
+# T_kald: varmekilden (uteluft, berg, sjøvann). T_varm: varmen som leveres.
+# «Andel av Carnot» samler alle tap: varmevekslere, kompressor, avriming.
+# Kalibrert slik at luft-luft gir COP ≈ 3,5 ved +7 °C og ≈ 2,2 ved −10 °C.
+# =============================================================================
+
+varmepumper:
+  typer:
+    luft_luft: {navn: "Luft-luft",               kilde: uteluft, turtemperatur_C: 35, carnot_andel: 0.32}
+    luft_vann: {navn: "Luft-vann",               kilde: uteluft, turtemperatur_C: 45, carnot_andel: 0.35}
+    bergvarme: {navn: "Bergvarme (væske-vann)",  kilde: berg,    turtemperatur_C: 35, carnot_andel: 0.40}
+    sjovann:   {navn: "Sjøvann (stor, til fjernvarme)", kilde: sjo, turtemperatur_C: 80, carnot_andel: 0.50}
+  bergtemperatur_C: 2              # væsken i borehullet holder ca. 0–4 °C året rundt
+  sjovann:                         # sjøtemperatur på ca. 30 m dyp
+    snitt_C: 9
+    amplitude_C: 4
+    kaldest_dag: 75                # sjøen er kaldest i midten av mars
+  cop_min: 1.0                     # aldri dårligere enn en panelovn (elkolbe tar over)
+  cop_maks: 7.0
+
+
+# =============================================================================
+# Tjenesteyting og turisme
+# =============================================================================
+# Næringsbygg: kontorer, skoler, sykehus, butikker og hoteller.
+# Areal per innbygger er omtrent som i Norge. Energibruk per m² er typiske
+# verdier for nye bygg (TEK17, netto energibehov), omregnet til Landvik-klima.
+# =============================================================================
+
+tjenesteyting:
+
+  innbyggere: 250000
+
+  energistandard: TEK17
+  energistandarder:
+    # faktor på oppvarmingsbehovet i forhold til TEK17
+    eldre:     {navn: "Eldre bygg (før 1990)", oppvarmingsfaktor: 2.5}
+    TEK17:     {navn: "Nybygg etter TEK17",    oppvarmingsfaktor: 1.0}
+    passivhus: {navn: "Passivhusstandard",     oppvarmingsfaktor: 0.4}
+
+  balansetemperatur_C: 14          # store bygg har mye internvarme fra folk og utstyr
+  kjoling_over_C: 12               # med varme fra folk, utstyr og sol trengs kjøling allerede over ca. 12 °C ute
+  termisk_tidskonstant_timer: 24
+
+  oppvarming:                      # andel av varmebehovet (rom og varmtvann)
+    fjernvarme: 0.40
+    varmepumpe: 0.40
+    direkte_elektrisk: 0.20
+  cop_varmepumpe: 3.0
+  cop_kjoling: 3.5                 # kjølemaskin: kWh kjøling per kWh strøm
+
+  byggtyper:
+    # m² per innbygger, etasjer (gir takflaten), og energibehov per m² per år
+    # fordelt på formål (kWh/m²). Hotell: arealet beregnes fra turismen.
+    kontor:
+      navn: "Kontorer"
+      m2_per_innbygger: 6
+      etasjer: 4
+      profil: kontor
+      kWh_per_m2: {oppvarming: 30, varmtvann: 5, belysning: 20, utstyr: 45, kjoling: 15}
+    skole:
+      navn: "Skoler og barnehager"
+      m2_per_innbygger: 4
+      etasjer: 2
+      profil: skole
+      kWh_per_m2: {oppvarming: 40, varmtvann: 10, belysning: 20, utstyr: 40, kjoling: 0}
+    helse:
+      navn: "Sykehus og helsebygg"
+      m2_per_innbygger: 2.5
+      etasjer: 5
+      profil: dognaapent
+      kWh_per_m2: {oppvarming: 50, varmtvann: 30, belysning: 35, utstyr: 90, kjoling: 20}
+    butikk:
+      navn: "Butikker"
+      m2_per_innbygger: 4
+      etasjer: 1.5
+      profil: butikk
+      kWh_per_m2: {oppvarming: 25, varmtvann: 5, belysning: 50, utstyr: 70, kjoling: 30}
+    annet:
+      navn: "Idrett, kultur og lager"
+      m2_per_innbygger: 4
+      etasjer: 1.5
+      profil: kveld_og_helg
+      kWh_per_m2: {oppvarming: 45, varmtvann: 10, belysning: 20, utstyr: 25, kjoling: 0}
+    hotell:
+      navn: "Hoteller og restauranter"
+      etasjer: 4
+      profil: hotell
+      kWh_per_m2: {oppvarming: 40, varmtvann: 40, belysning: 25, utstyr: 50, kjoling: 15}
+
+  # Åpningstider: [fra, til] klokkeslett; null = stengt. Grunnlast = andel av
+  # forbruket til lys, utstyr og varmtvann når bygget er stengt.
+  aapningstider:
+    kontor:     {hverdag: [7, 18], lordag: null,    sondag: null,    grunnlast: 0.30, ferie: {7: 0.6}}
+    skole:      {hverdag: [7, 16], lordag: null,    sondag: null,    grunnlast: 0.25, ferie: {7: 0.0, 12: 0.7}}
+    dognaapent: {hverdag: [7, 20], lordag: [7, 20], sondag: [7, 20], grunnlast: 0.75}
+    butikk:     {hverdag: [9, 21], lordag: [9, 18], sondag: null,    grunnlast: 0.30}
+    kveld_og_helg: {hverdag: [7, 22], lordag: [9, 18], sondag: [12, 18], grunnlast: 0.30}
+    hotell:     {hverdag: [6, 23], lordag: [6, 23], sondag: [6, 23], grunnlast: 0.60}
+
+  turisme:
+    gjestedogn_per_aar: 2000000
+    # andel av gjestedøgnene per måned (%), jan–des: topp om sommeren
+    maanedsfordeling: [4, 5, 6, 6, 8, 12, 17, 14, 9, 7, 6, 6]
+    belegg: 0.60                   # snitt andel av rommene som er i bruk
+    gjester_per_rom: 1.8
+    m2_per_rom: 50                 # inkludert resepsjon, restaurant, ganger
+
+  solceller:                       # på flate tak
+    andel_bygg: 0.0                # basis: ingen solceller
+    utnyttbar_takandel: 0.6
+    helning_grader: 15
+    andel_sorvendt: 0.5            # resten øst/vest
+
+
+# =============================================================================
+# Transport
+# =============================================================================
+# Basis: alle kjøretøy og ferger er elektriske (Energia er et nytt samfunn).
+# Tungtransport, fly og skipsfart til og fra øya er diskusjonsspørsmål.
+# =============================================================================
+
+transport:
+
+  innbyggere: 250000
+
+  personbiler:
+    biler_per_innbygger: 0.5
+    km_per_bil_aar: 12000
+    elbil_andel: 1.0
+    elbil_kWh_per_km: 0.18           # ved 15 °C eller varmere
+    kuldetillegg_per_C: 0.012        # +1,2 % per grad under 15 °C (batteri og kupévarme)
+    kuldetillegg_under_C: 15
+    ladetap: 0.10                    # tap i lader og batteri
+    fossilbil_liter_per_100km: 6.0
+    lading: hjemme                   # hjemme, natt eller blandet
+
+  busser:
+    km_per_innbygger_aar: 60
+    elbuss_andel: 1.0
+    elbuss_kWh_per_km: 1.3
+    dieselbuss_liter_per_km: 0.35
+
+  ferger:
+    antall: 3                        # lokale ferger rundt øya
+    GWh_per_ferge_aar: 3.0           # strøm for en elferge
+    elferge_andel: 1.0
+    diesel_faktor: 2.5               # en dieselferge bruker ca. 2,5 ganger så mye energi
+
+  drivstoff:                         # energi og CO₂ per liter
+    kWh_per_liter: 9.7               # snitt bensin/diesel
+    co2_kg_per_liter: 2.5
+
+  ladeprofiler:                      # andel av døgnets lading per time, kl. 00–23
+    hjemme: [2, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 4, 6, 9, 11, 11, 10, 9, 7, 5, 3]
+    natt:   [10, 11, 11, 11, 10, 8, 5, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 4, 7, 9]
+    buss:   [8, 10, 10, 10, 8, 4, 2, 2, 3, 4, 4, 4, 4, 4, 4, 3, 2, 2, 3, 3, 3, 3, 4, 6]
+    ferge:  [0, 0, 0, 0, 0, 2, 6, 7, 7, 7, 6, 6, 6, 6, 6, 6, 7, 7, 6, 5, 4, 3, 2, 1]
+
+
+# =============================================================================
+# Termisk kraft (fysikk, økt 2)
+# =============================================================================
+# Carnot: η_maks = 1 − T_kald / T_varm (kelvin). Ekte kraftverk når en andel av
+# dette. Ved kraftvarme tas varmen ut ved høyere temperatur (fjernvarme), slik at
+# T_kald øker og strømandelen synker.
+# =============================================================================
+
+termisk:
+  kondensator_C: 30                  # kjølevann fra sjøen
+  fjernvarme_tur_C: 90               # temperatur på fjernvarmevannet ut
+  kondensator_over_fjernvarme_C: 10  # kondensatoren må være litt varmere enn fjernvarmevannet
+  typer:
+    kullkraft:   {navn: "Kullkraft",                 T_varm_C: 600,  carnot_andel: 0.612, tap: 0.10, brensel: kull, kraftvarme_paavirker_el: true}
+    gasskraft:   {navn: "Gasskraft (kombikraftverk)", T_varm_C: 1400, carnot_andel: 0.707, tap: 0.08, brensel: gass, kraftvarme_paavirker_el: true}
+    gassturbin:  {navn: "Gassturbin",                T_varm_C: 1400, carnot_andel: 0.463, tap: 0.12, brensel: gass, kraftvarme_paavirker_el: false}
+    kjernekraft: {navn: "Kjernekraft",               T_varm_C: 290,  carnot_andel: 0.714, tap: 0.02, brensel: uran, kraftvarme_paavirker_el: true}
+    avfall:      {navn: "Avfallsforbrenning",        T_varm_C: 400,  carnot_andel: 0.455, tap: 0.15, brensel: avfall, kraftvarme_paavirker_el: true, jevn_drift: true}
+  installert_MW: 100
+  tilgjengelighet: 0.92
+  avfall:                            # mengden avfall avhenger av folketallet
+    avfall_kg_per_person_aar: 300    # restavfall fra husholdninger og næring som brennes
+    brennverdi_kWh_per_kg: 2.9       # ca. 10,5 MJ/kg
+
+
+# =============================================================================
+# Industri
+# =============================================================================
+# Basis: ingen industri. Studentene velger selv hva som skal etableres.
+# =============================================================================
+
+industri:
+
+  datasenter:
+    it_last_MW: 0                  # strøm til servere
+    pue_basis: 1.10                # PUE = totalt strømforbruk / IT-forbruk
+    pue_okning_per_C: 0.01         # mer kjøling når det er varmt ute ...
+    pue_okning_over_C: 15          # ... over denne temperaturen
+    spillvarme_andel: 0.9          # andel av IT-strømmen som kan hentes ut som varme (ca. 30–40 °C)
+
+  ammoniakk:
+    tonn_per_aar: 0
+    kWh_per_kg_hydrogen: 52        # elektrolyse av vann
+    kg_hydrogen_per_kg_ammoniakk: 0.178   # 3 H₂ + N₂ → 2 NH₃
+    kWh_per_kg_ovrig: 0.7          # luftseparasjon (nitrogen), kompressorer, syntese
+
+  aluminium:
+    tonn_per_aar: 0
+    MWh_per_tonn: 14.0             # elektrolyse av aluminiumoksid (Hall–Héroult)
+
+
+# =============================================================================
 # Kraftproduksjon
 # =============================================================================
 # Installert effekt her er eksempelstørrelser for å utforske hver teknologi.
@@ -121,10 +336,12 @@ produksjon:
     # pris per kWh energi i brenselet, og CO₂-utslipp per kWh brensel
     kull: {pris_NOK_per_kWh: 0.18, co2_kg_per_kWh: 0.34}
     gass: {pris_NOK_per_kWh: 0.40, co2_kg_per_kWh: 0.20}
+    avfall: {pris_NOK_per_kWh: 0.0, co2_kg_per_kWh: 0.155}   # bare den fossile delen (plast): 0,45 kg/kg ÷ 2,9 kWh/kg
 
   # --- Vind --------------------------------------------------------------------
   vind_land:
     navn: "Vindkraft på land"
+    kortnavn: "Vind på land"
     installert_MW: 200
     navhoyde_m: 100
     ruhetseksponent: 0.14          # hvor raskt vinden øker med høyden (terreng)
@@ -141,6 +358,7 @@ produksjon:
 
   havvind:
     navn: "Havvind (bunnfast)"
+    kortnavn: "Havvind"
     installert_MW: 500
     navhoyde_m: 150
     ruhetseksponent: 0.10          # havoverflaten er glatt
@@ -158,6 +376,7 @@ produksjon:
   # --- Sol ---------------------------------------------------------------------
   sol:
     navn: "Solkraft (solpark)"
+    kortnavn: "Solpark"
     installert_MW: 100              # toppeffekt (MWp)
     helning_grader: 35              # panelene vender mot sør
     ytelsesfaktor: 0.80             # tap i kabler, omformer, skitt og snø
@@ -171,6 +390,7 @@ produksjon:
 
   sol_tak:
     navn: "Solceller på tak (boliger)"
+    kortnavn: "Sol på tak"
     # Størrelsen beregnes fra boligmassen i husholdningsscenarioet
     andel_boliger_med_sol: 0.5      # eksempel: halvparten av boligene
     utnyttbar_takandel: 0.5         # resten er nordvendt, i skygge, piper, takvinduer
@@ -191,6 +411,7 @@ produksjon:
   # Øya er 43 200 km²; hele vannkraftressursen er stor sammenlignet med forbruket.
   vannkraft:
     navn: "Vannkraft med magasin"
+    kortnavn: "Vannkraft"
     nedborfelt_km2: 2000
     installert_MW: 1000
     magasin_andel_av_aarstilsig: 0.7   # magasinet rommer 70 % av et normalårs tilsig
@@ -211,6 +432,7 @@ produksjon:
 
   elvekraft:
     navn: "Elvekraft (uten magasin)"
+    kortnavn: "Elvekraft"
     nedborfelt_km2: 300
     installert_MW: 60
     fallhoyde_m: 150
@@ -229,6 +451,7 @@ produksjon:
   # --- Kjernekraft -------------------------------------------------------------
   kjernekraft:
     navn: "Kjernekraft"
+    kortnavn: "Kjernekraft"
     type: stor                         # stor eller smr
     typer:
       stor: {navn: "Stor reaktor", effekt_per_enhet_MW: 1100,
@@ -246,6 +469,7 @@ produksjon:
   # --- Fossil varmekraft -------------------------------------------------------
   kullkraft:
     navn: "Kullkraft"
+    kortnavn: "Kullkraft"
     installert_MW: 500
     brensel: kull
     virkningsgrad: 0.40
@@ -258,6 +482,7 @@ produksjon:
 
   gasskraft:
     navn: "Gasskraft (kombikraftverk)"
+    kortnavn: "Gasskraft"
     installert_MW: 400
     brensel: gass
     virkningsgrad: 0.58
@@ -270,6 +495,7 @@ produksjon:
 
   gassturbin:
     navn: "Gassturbin (reservekraft)"
+    kortnavn: "Gassturbin"
     installert_MW: 200
     brensel: gass
     virkningsgrad: 0.38

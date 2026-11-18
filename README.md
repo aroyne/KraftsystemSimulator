@@ -10,7 +10,7 @@ og nedlasting av data som CSV-fil.
 > Under utvikling.
 
 **Prøv uten installasjon:**
-[![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aroyne/KraftsystemSimulator/main?urlpath=lab/tree/notebooks/01_husholdninger.ipynb)
+[![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aroyne/KraftsystemSimulator/main?urlpath=lab/tree/notebooks/1_forbruk.ipynb)
 (oppstarten tar 1–2 minutter; endringer lagres ikke)
 
 ## Struktur
