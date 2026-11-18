@@ -90,3 +90,169 @@ husholdninger:
     oppvarming:                  # nattsenking og morgenoppvarming
       alle:    [0.92, 0.92, 0.92, 0.92, 0.92, 0.98, 1.08, 1.08, 1.05, 1.02, 1.00, 1.00,
                 1.00, 1.00, 1.00, 1.00, 1.02, 1.04, 1.04, 1.04, 1.02, 1.00, 0.96, 0.94]
+
+
+# =============================================================================
+# Kraftproduksjon
+# =============================================================================
+# Installert effekt her er eksempelstørrelser for å utforske hver teknologi.
+# I notebooken for hele kraftsystemet starter øya UTEN kraftverk.
+#
+# Kostnader i 2024-kroner, grove anslag basert på NVE («Kostnader for
+# kraftproduksjon») og IEA. MNOK = millioner kroner.
+#   investering:  engangskostnad for å bygge kraftverket
+#   fast drift:   årlige kostnader som påløper uansett produksjon
+#   variabel:     kostnader per produsert kWh (vedlikehold, brensel, CO₂)
+# Årskostnad = investering × annuitetsfaktor (rente, levetid) + fast drift
+# =============================================================================
+
+produksjon:
+
+  rente: 0.05                       # kalkulasjonsrente (realrente)
+  co2_pris_NOK_per_tonn: 950        # ca. 80 €/tonn (EUs kvotemarked)
+
+  brensel:
+    # pris per kWh energi i brenselet, og CO₂-utslipp per kWh brensel
+    kull: {pris_NOK_per_kWh: 0.18, co2_kg_per_kWh: 0.34}
+    gass: {pris_NOK_per_kWh: 0.40, co2_kg_per_kWh: 0.20}
+
+  # --- Vind --------------------------------------------------------------------
+  vind_land:
+    navn: "Vindkraft på land"
+    installert_MW: 200
+    navhoyde_m: 100
+    ruhetseksponent: 0.14          # hvor raskt vinden øker med høyden (terreng)
+    vindfaktor: 1.0                # vind på stedet i forhold til Ørland
+    innkobling_m_per_s: 3          # turbinen starter
+    merkevind_m_per_s: 12.5        # full effekt
+    utkobling_m_per_s: 25          # stopper for å unngå skade
+    vaketap: 0.10                  # turbiner i le av hverandre
+    tilgjengelighet: 0.97
+    investering_MNOK_per_MW: 13
+    fast_drift_MNOK_per_MW_aar: 0.35
+    variabel_NOK_per_kWh: 0.03
+    levetid_aar: 25
+
+  havvind:
+    navn: "Havvind (bunnfast)"
+    installert_MW: 500
+    navhoyde_m: 150
+    ruhetseksponent: 0.10          # havoverflaten er glatt
+    vindfaktor: 1.25               # åpent hav har mer vind enn kysten
+    innkobling_m_per_s: 3
+    merkevind_m_per_s: 11.5
+    utkobling_m_per_s: 25
+    vaketap: 0.10
+    tilgjengelighet: 0.95
+    investering_MNOK_per_MW: 35
+    fast_drift_MNOK_per_MW_aar: 0.9
+    variabel_NOK_per_kWh: 0.03
+    levetid_aar: 25
+
+  # --- Sol ---------------------------------------------------------------------
+  sol:
+    navn: "Solkraft (solpark)"
+    installert_MW: 100              # toppeffekt (MWp)
+    helning_grader: 35              # panelene vender mot sør
+    ytelsesfaktor: 0.80             # tap i kabler, omformer, skitt og snø
+    temperaturkoeffisient_per_C: 0.004   # virkningsgraden faller når panelet blir varmt
+    oppvarming_C_per_W_per_m2: 0.03      # panelet blir varmere enn lufta i sol
+    bakkerefleksjon: 0.2
+    investering_MNOK_per_MW: 6.5
+    fast_drift_MNOK_per_MW_aar: 0.10
+    variabel_NOK_per_kWh: 0.0
+    levetid_aar: 30
+
+  # --- Vannkraft ---------------------------------------------------------------
+  # Energia: fjell opp til 1500 moh, store innsjøer, elver mot kysten.
+  # Øya er 43 200 km²; hele vannkraftressursen er stor sammenlignet med forbruket.
+  vannkraft:
+    navn: "Vannkraft med magasin"
+    nedborfelt_km2: 2000
+    installert_MW: 1000
+    magasin_andel_av_aarstilsig: 0.7   # magasinet rommer 70 % av et normalårs tilsig
+    fallhoyde_m: 500
+    virkningsgrad: 0.90
+    startfylling: 0.65                 # fyllingsgrad 1. januar
+    nedborsfaktor: 1.5                 # fjellet får mer nedbør enn Landvik
+    avrenningsfaktor: 0.8              # resten fordamper
+    feltets_middelhoyde_moh: 900
+    temperaturfall_C_per_100m: 0.6
+    snogrense_C: 0.5                   # nedbør faller som snø under denne temperaturen
+    smeltefaktor_mm_per_C_dogn: 3.5    # så mye snø smelter per grad over 0 per døgn
+    investering_MNOK_per_MW: 25
+    investering_MNOK_per_GWh_magasin: 1.5
+    fast_drift_MNOK_per_MW_aar: 0.20
+    variabel_NOK_per_kWh: 0.01
+    levetid_aar: 60
+
+  elvekraft:
+    navn: "Elvekraft (uten magasin)"
+    nedborfelt_km2: 300
+    installert_MW: 60
+    fallhoyde_m: 150
+    virkningsgrad: 0.88
+    nedborsfaktor: 1.2
+    avrenningsfaktor: 0.8
+    feltets_middelhoyde_moh: 400
+    temperaturfall_C_per_100m: 0.6
+    snogrense_C: 0.5
+    smeltefaktor_mm_per_C_dogn: 3.5
+    investering_MNOK_per_MW: 22
+    fast_drift_MNOK_per_MW_aar: 0.25
+    variabel_NOK_per_kWh: 0.01
+    levetid_aar: 60
+
+  # --- Kjernekraft -------------------------------------------------------------
+  kjernekraft:
+    navn: "Kjernekraft"
+    type: stor                         # stor eller smr
+    typer:
+      stor: {navn: "Stor reaktor", effekt_per_enhet_MW: 1100,
+             investering_MNOK_per_MW: 95, fast_drift_MNOK_per_MW_aar: 1.3}
+      smr:  {navn: "Små modulære reaktorer (SMR)", effekt_per_enhet_MW: 300,
+             investering_MNOK_per_MW: 120, fast_drift_MNOK_per_MW_aar: 1.5}
+    antall_enheter: 1
+    tilgjengelighet: 0.97              # utenom revisjon
+    revisjon_dager: 30                 # årlig stans for vedlikehold og nytt brensel
+    revisjon_start_dag: 152            # 1. juni; flere enheter tar revisjon etter hverandre
+    minstelast: 0.5                    # kan reguleres ned til 50 %
+    variabel_NOK_per_kWh: 0.10         # uranbrensel, avfall og vedlikehold
+    levetid_aar: 60
+
+  # --- Fossil varmekraft -------------------------------------------------------
+  kullkraft:
+    navn: "Kullkraft"
+    installert_MW: 500
+    brensel: kull
+    virkningsgrad: 0.40
+    tilgjengelighet: 0.92
+    brukstid_timer: 6000               # antatt drift per år, for kostnadsberegning
+    investering_MNOK_per_MW: 25
+    fast_drift_MNOK_per_MW_aar: 0.6
+    variabel_NOK_per_kWh: 0.04
+    levetid_aar: 40
+
+  gasskraft:
+    navn: "Gasskraft (kombikraftverk)"
+    installert_MW: 400
+    brensel: gass
+    virkningsgrad: 0.58
+    tilgjengelighet: 0.95
+    brukstid_timer: 4000
+    investering_MNOK_per_MW: 12
+    fast_drift_MNOK_per_MW_aar: 0.30
+    variabel_NOK_per_kWh: 0.03
+    levetid_aar: 30
+
+  gassturbin:
+    navn: "Gassturbin (reservekraft)"
+    installert_MW: 200
+    brensel: gass
+    virkningsgrad: 0.38
+    tilgjengelighet: 0.97
+    brukstid_timer: 500
+    investering_MNOK_per_MW: 7
+    fast_drift_MNOK_per_MW_aar: 0.15
+    variabel_NOK_per_kWh: 0.05
+    levetid_aar: 30

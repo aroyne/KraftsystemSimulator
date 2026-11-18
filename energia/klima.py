@@ -60,11 +60,11 @@ KOLONNER = [
 # ---------------------------------------------------------------------------
 
 
-def sin_solhoyde(tid_utc):
-    """Sinus til solhøyden over horisonten på Landvik, for tidspunkter i UTC.
+def solvinkler(tid_utc):
+    """Solens deklinasjon og timevinkel (radianer) for tidspunkter i UTC.
 
-    Standard astronomiske tilnærmingsformler (NOAA) for solens deklinasjon og
-    tidsjevningen. Negativ verdi betyr at sola er under horisonten.
+    Standard astronomiske tilnærmingsformler (NOAA). Timevinkelen er 0 når sola
+    står i sør, negativ før og positiv etter.
     """
     tid_utc = pd.DatetimeIndex(tid_utc)
     dag = tid_utc.day_of_year.values
@@ -89,6 +89,15 @@ def sin_solhoyde(tid_utc):
     )
     soltid_min = time * 60 + tidsjevning_min + 4 * LENGDEGRAD
     timevinkel = np.radians(soltid_min / 4 - 180)
+    return deklinasjon, timevinkel
+
+
+def sin_solhoyde(tid_utc):
+    """Sinus til solhøyden over horisonten på Landvik, for tidspunkter i UTC.
+
+    Negativ verdi betyr at sola er under horisonten.
+    """
+    deklinasjon, timevinkel = solvinkler(tid_utc)
     phi = np.radians(BREDDEGRAD)
     return np.sin(phi) * np.sin(deklinasjon) + np.cos(phi) * np.cos(deklinasjon) * np.cos(
         timevinkel
