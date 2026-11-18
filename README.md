@@ -9,6 +9,10 @@ og nedlasting av data som CSV-fil.
 
 > Under utvikling.
 
+**Prøv uten installasjon:**
+[![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aroyne/KraftsystemSimulator/main?urlpath=lab/tree/notebooks/01_husholdninger.ipynb)
+(oppstarten tar 1–2 minutter; endringer lagres ikke)
+
 ## Struktur
 
 | Mappe | Innhold |
