@@ -1,0 +1,19 @@
+# Personlig nøkkel til MET Frost API – skal ALDRI inn i repoet
+frost_client_id.txt
+.frost_client_id
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Genererte simuleringsresultater (studentenes CSV-nedlastinger)
+utdata/
+
+# macOS / editor
+.DS_Store
+.vscode/
