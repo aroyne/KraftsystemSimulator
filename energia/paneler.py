@@ -31,6 +31,8 @@ def _tall(x, desimaler=None):
     """Norsk tallformat: mellomrom som tusenskille, komma som desimaltegn."""
     if isinstance(x, str):
         return x
+    if isinstance(x, (int, np.integer)):
+        return f"{x:,d}".replace(",", " ")
     if x != x:  # NaN
         return "–"
     if desimaler is None:
@@ -50,6 +52,35 @@ def _skyv(beskrivelse, min, max, step=1, heltall=True):
 
 def _velg(beskrivelse, valg):
     return w.Dropdown(options=valg, description=beskrivelse, style=STIL, layout=_bred())
+
+
+def _tabell_html(na, fo, info=""):
+    """Tabell med nøkkeltall, med forrige kjøring og endring i prosent."""
+    rader = []
+    for k, v in na.items():
+        des = 2 if "NOK/kWh" in k else None
+        gammel = fo.get(k)
+        endring = ""
+        if not isinstance(v, str) and gammel is not None and gammel == gammel and abs(gammel) > 1e-9:
+            pst = 100 * (v - gammel) / abs(gammel)
+            if abs(pst) >= 0.05:
+                endring = f"{pst:+.1f} %".replace(".", ",")
+        fet = "font-weight:600" if not k.startswith("  ") else "color:#52514e"
+        rader.append(
+            f"<tr><td style='text-align:left;padding-right:16px;{fet}'>{k.strip()}</td>"
+            f"<td style='text-align:right;{fet}'>{_tall(v, des)}</td>"
+            f"<td style='text-align:right;color:#9a9893'>"
+            f"{_tall(gammel, des) if gammel is not None else ''}</td>"
+            f"<td style='text-align:right'>{endring}</td></tr>"
+        )
+    return (
+        f"<p style='color:#52514e;margin:4px 0'>{info}</p>"
+        "<table style='border-collapse:collapse;min-width:560px'>"
+        "<tr style='border-bottom:1px solid #ccc'><th style='text-align:left'>Nøkkeltall</th>"
+        "<th style='text-align:right'>Denne kjøringen</th>"
+        "<th style='text-align:right;color:#9a9893'>Forrige</th>"
+        "<th style='text-align:right'>Endring</th></tr>" + "".join(rader) + "</table>"
+    )
 
 
 # ===========================================================================
@@ -147,33 +178,8 @@ class Panel:
         )
 
     def _vis_tabell(self):
-        na = self.nokkeltall(self.resultat)
         fo = self.nokkeltall(self.forrige) if self.forrige is not None else {}
-        rader = []
-        for k, v in na.items():
-            des = 2 if "NOK/kWh" in k else None
-            gammel = fo.get(k)
-            endring = ""
-            if not isinstance(v, str) and gammel is not None and gammel == gammel and abs(gammel) > 1e-9:
-                pst = 100 * (v - gammel) / abs(gammel)
-                if abs(pst) >= 0.05:
-                    endring = f"{pst:+.1f} %".replace(".", ",")
-            fet = "font-weight:600" if not k.startswith("  ") else "color:#52514e"
-            rader.append(
-                f"<tr><td style='text-align:left;padding-right:16px;{fet}'>{k.strip()}</td>"
-                f"<td style='text-align:right;{fet}'>{_tall(v, des)}</td>"
-                f"<td style='text-align:right;color:#9a9893'>"
-                f"{_tall(gammel, des) if gammel is not None else ''}</td>"
-                f"<td style='text-align:right'>{endring}</td></tr>"
-            )
-        self.tabell.value = (
-            f"<p style='color:#52514e;margin:4px 0'>{self.info(self.resultat)}</p>"
-            "<table style='border-collapse:collapse;min-width:560px'>"
-            "<tr style='border-bottom:1px solid #ccc'><th style='text-align:left'>Nøkkeltall</th>"
-            "<th style='text-align:right'>Denne kjøringen</th>"
-            "<th style='text-align:right;color:#9a9893'>Forrige</th>"
-            "<th style='text-align:right'>Endring</th></tr>" + "".join(rader) + "</table>"
-        )
+        self.tabell.value = _tabell_html(self.nokkeltall(self.resultat), fo, self.info(self.resultat))
 
     def _vis_plott(self):
         for navn, lag in self.plott().items():
@@ -1080,37 +1086,23 @@ class TermiskPanel(Panel):
                                      style={"button_width": "230px"})
         self.installert = _skyv("Installert effekt, strøm (MW)", 10, 1000, 10)
         self.avfall_kg = _skyv("Restavfall (kg/person/år)", 100, 600, 10)
-        self.avfall_MW = _skyv("Installert effekt, strøm (MW)", 0.1, 10, 0.1, heltall=False)
+        self.avfall_andel = _prosent("Andel av avfallet som brennes")
         self.type.observe(lambda _: self._type_standard(), "value")
-        self.avfall_kg.observe(lambda _: self._avfall_maks(), "value")
-        self.drift.observe(lambda _: self._avfall_maks(), "value")
         self.kondensator = _skyv("Kjølevann, kondens (°C)", 5, 45, 1)
         self.fjv_tur = _skyv("Fjernvarmevann ut (°C)", 60, 120, 5)
 
     def _type_standard(self):
-        """Avfallsforbrenning: maks effekt er det som trengs for å brenne alt avfallet."""
+        """Avfallsforbrenning: størrelsen velges som andel av avfallet som brennes."""
         avfall = self.type.value == "avfall"
         self.installert.layout.display = "none" if avfall else ""
         self.avfall_kg.layout.display = "" if avfall else "none"
-        self.avfall_MW.layout.display = "" if avfall else "none"
+        self.avfall_andel.layout.display = "" if avfall else "none"
         if avfall:
             self.drift.value = True
-            self._avfall_maks(fyll=True)
-
-    def _avfall_maks(self, fyll=False):
-        """Setter maks på effekt-spaken til det som brenner alt avfallet (avhenger av driftsform)."""
-        from energia import varmekraft
-        tp = self.parametre()
-        v = varmekraft.virkningsgrader(tp, "avfall", self.drift.value)
-        maks = round(varmekraft.avfall_MW_brensel(tp, self.scen["husholdninger"]["innbyggere"]) * v["strom"], 1)
-        gammel_maks = self.avfall_MW.max
-        self.avfall_MW.max = max(maks, 0.1)
-        if fyll or self.avfall_MW.value >= gammel_maks - 0.05 or self.avfall_MW.value > maks:
-            self.avfall_MW.value = maks
 
     def kolonner(self):
         return [[_overskrift("Varmekraftverk"), self.aar, self.type, self.drift, self.installert,
-                 self.avfall_kg, self.avfall_MW,
+                 self.avfall_kg, self.avfall_andel,
                  _overskrift("Temperaturer"), self.kondensator, self.fjv_tur]]
 
     def tilbakestill(self):
@@ -1121,14 +1113,22 @@ class TermiskPanel(Panel):
         self.kondensator.value = self.tp_basis["kondensator_C"]
         self.fjv_tur.value = self.tp_basis["fjernvarme_tur_C"]
         self.avfall_kg.value = self.tp_basis["avfall"]["avfall_kg_per_person_aar"]
+        self.avfall_andel.value = 1.0
         self._type_standard()
 
     def parametre(self):
+        from energia import varmekraft
         tp = copy.deepcopy(self.tp_basis)
-        tp["installert_MW"] = self.avfall_MW.value if self.type.value == "avfall" else self.installert.value
         tp["kondensator_C"] = self.kondensator.value
         tp["fjernvarme_tur_C"] = self.fjv_tur.value
         tp["avfall"]["avfall_kg_per_person_aar"] = self.avfall_kg.value
+        if self.type.value == "avfall":
+            # Anlegget dimensjoneres for å brenne den valgte andelen av avfallet
+            v = varmekraft.virkningsgrader(tp, "avfall", self.drift.value)
+            alt = varmekraft.avfall_MW_brensel(tp, self.scen["husholdninger"]["innbyggere"]) * v["strom"]
+            tp["installert_MW"] = self.avfall_andel.value * alt
+        else:
+            tp["installert_MW"] = self.installert.value
         return tp
 
     def beregn(self, vaer):
@@ -1174,8 +1174,9 @@ class TermiskPanel(Panel):
             drift = "kraftvarme, styrt etter fjernvarmebehovet"
         tekst = f"{res.attrs['navn']}, {drift}, værår {self.aar.value}"
         if res.attrs["type"] == "avfall":
-            tekst += (". Største mulige anlegg (maks på spaken) brenner alt restavfallet; "
-                      "et mindre anlegg gir avfall som må deponeres eller sendes bort.")
+            pst = round(100 * self.avfall_andel.value)
+            tekst += (f". Anlegget brenner {pst} % av restavfallet ({_tall(res.attrs['installert_MW'], 1)} MW strøm)"
+                      + ("." if pst >= 100 else "; resten må deponeres eller sendes bort."))
         return tekst
 
     def plott(self):
@@ -1272,6 +1273,475 @@ class TransportPanel(Panel):
 
 
 # ===========================================================================
+# Økt 4b: eget kraftsystem
+# ===========================================================================
+
+
+class KraftsystemPanel(Panel):
+    """Studentene bygger kraftsystemet. Markedet styrer driften time for time.
+
+    hent_forbruk: funksjon som gir forbruksforutsetningene (fra fanen Forbruk); basis hvis None.
+    """
+
+    def __init__(self, hent_forbruk=None, scenarionavn="energia_basis", **kw):
+        from energia import kraftsystem
+        self.hent_forbruk = hent_forbruk
+        self.scen = scenario.last_scenario(scenarionavn)
+        self.basisvalg = kraftsystem.standardvalg(self.scen)
+        super().__init__(**kw)
+
+    def _lag_kontroller(self):
+        from energia import kraftsystem as ks
+        self.forbruk_info = w.HTML(layout=w.Layout(max_width="440px"))
+        self.lading = _velg("Lading av elbiler", [(v, k) for k, v in ks.LADING.items()])
+        self.andel_v2g = _prosent("Bileiere som er med i V2G")
+        self.laveste_v2g = _prosent("V2G: tapper ned til")
+        self.lading.observe(lambda _: self._vis_v2g(), "value")
+        self.nh3_fleks = _skyv("Elektrolysør (× snittbehovet)", 1, 3, 0.1, heltall=False)
+        self.h2_lager = _skyv("Hydrogenlager (døgn)", 0, 14, 0.5, heltall=False)
+        self.nh3_info = w.HTML()
+
+        S = self.skyv = {}
+        S["vind_land_MW"] = _skyv("Vind på land (MW)", 0, 3000, 10)
+        S["havvind_MW"] = _skyv("Havvind (MW)", 0, 3000, 10)
+        S["sol_MW"] = _skyv("Solpark (MWp)", 0, 3000, 10)
+        S["elvekraft_MW"] = _skyv("Elvekraft (MW)", 0, 500, 5)
+        S["vannkraft_MW"] = _skyv("Turbineffekt (MW)", 0, 3000, 10)
+        S["nedborfelt_km2"] = _skyv("Nedbørfelt (km²)", 100, 5000, 50)
+        S["magasin_andel"] = _skyv("Magasin (andel av årstilsig)", 0, 1.5, 0.05, heltall=False)
+        S["kjernekraft_type"] = _velg("Reaktortype", [(v["navn"], k) for k, v in
+                                                       self.scen["produksjon"]["kjernekraft"]["typer"].items()])
+        S["kjernekraft_antall"] = _skyv("Antall reaktorer", 0, 6)
+        S["kullkraft_MW"] = _skyv("Kullkraft (MW)", 0, 2000, 10)
+        S["gasskraft_MW"] = _skyv("Gasskraft (MW)", 0, 2000, 10)
+        S["gassturbin_MW"] = _skyv("Gassturbin, reserve (MW)", 0, 2000, 10)
+        S["avfall_andel"] = _prosent("Avfall som brennes (kraftvarme)")
+        S["batteri_MWh"] = _skyv("Batterier: energi (MWh)", 0, 10000, 50)
+        S["batteri_MW"] = _skyv("Batterier: effekt (MW)", 0, 2000, 10)
+        S["vannverdi"] = _skyv("Vannverdi, normal fylling (NOK/kWh)", 0, 3, 0.05, heltall=False)
+        S["co2_pris"] = _skyv("CO₂-pris (NOK/tonn)", 0, 3000, 50)
+        S["gasspris"] = _skyv("Gasspris (NOK/kWh brensel)", 0, 2, 0.01, heltall=False)
+        S["kullpris"] = _skyv("Kullpris (NOK/kWh brensel)", 0, 1, 0.01, heltall=False)
+        S["varmepumpe_fjv_MW"] = _skyv("Sjøvannsvarmepumpe (MW varme)", 0, 300, 5)
+        S["elkjel_MW"] = _skyv("Elkjel (MW)", 0, 300, 5)
+        S["varmelager_MWh"] = _skyv("Varmelager (MWh)", 0, 5000, 50)
+        S["gasskjel_MW"] = _skyv("Gasskjel, spisslast (MW)", 0, 300, 5)
+
+        def avkryss(tekst):
+            return w.Checkbox(description=tekst, indent=False, layout=w.Layout(width="440px"))
+        S["datasenter_varme"] = avkryss("Spillvarme fra datasenteret (med varmepumpe)")
+        S["kjernekraft_kraftvarme"] = avkryss("Kjernekraft som kraftvarme")
+        S["kullkraft_kraftvarme"] = avkryss("Kullkraft som kraftvarme")
+        S["gasskraft_kraftvarme"] = avkryss("Gasskraft som kraftvarme")
+        self.fjv_info = w.HTML(layout=w.Layout(max_width="440px"))
+        self.sol_info = w.HTML()
+        self.avfall_info = w.HTML()
+        S["avfall_andel"].observe(lambda _: self._vis_avfall(), "value")
+        self.uke = _velg("Uke i plottet", [("Kaldeste uke", 0)] + [(f"Uke {i}", i) for i in range(1, 53)])
+
+        self.knapp_test = w.Button(description="Test alle ti værår", icon="tasks", button_style="warning",
+                                   layout=w.Layout(width="220px", height="38px"))
+        self.knapp_test.on_click(lambda _: self.test_alle_aar())
+        self.test_status = w.HTML()
+        self.test_bilde = w.Image(format="png", layout=w.Layout(width="100%", max_width="900px"))
+        self.test_tabell = w.HTML()
+
+    def _vis_avfall(self):
+        from energia import kraftsystem as ks
+        tp = self.scen["termisk"]
+        tonn = self.scen["husholdninger"]["innbyggere"] * tp["avfall"]["avfall_kg_per_person_aar"] / 1000
+        a = self.skyv["avfall_andel"].value
+        self.avfall_info.value = (
+            f"<span style='color:#52514e;font-size:0.92em'>{_tall(a * tonn)} av {_tall(tonn)} tonn restavfall "
+            f"brennes: {_tall(a * ks.avfall_maks_MW(self.scen), 1)} MW strøm, pluss fjernvarme</span>")
+
+    def _vis_v2g(self):
+        synlig = "" if self.lading.value == "v2g" else "none"
+        self.andel_v2g.layout.display = synlig
+        self.laveste_v2g.layout.display = synlig
+
+    def kolonner(self):
+        S = self.skyv
+        return [
+            [_overskrift("Forbruk"), self.forbruk_info, self.aar, self.lading, self.andel_v2g, self.laveste_v2g,
+             _overskrift("Ammoniakkfabrikken"), self.nh3_info, self.nh3_fleks, self.h2_lager,
+             _overskrift("Batterier"), S["batteri_MWh"], S["batteri_MW"]],
+            [_overskrift("Værstyrt kraft"), S["vind_land_MW"], S["havvind_MW"], S["sol_MW"], S["elvekraft_MW"],
+             self.sol_info,
+             _overskrift("Vannkraft med magasin"), S["vannkraft_MW"], S["nedborfelt_km2"], S["magasin_andel"],
+             S["vannverdi"]],
+            [_overskrift("Regulerbar varmekraft"), S["kjernekraft_type"], S["kjernekraft_antall"],
+             S["kullkraft_MW"], S["gasskraft_MW"], S["gassturbin_MW"], S["avfall_andel"], self.avfall_info,
+             _overskrift("Priser"), S["co2_pris"], S["gasspris"], S["kullpris"],
+             _overskrift("Plott"), self.uke],
+            [_overskrift("Fjernvarme"), self.fjv_info, S["datasenter_varme"], S["varmepumpe_fjv_MW"],
+             S["kjernekraft_kraftvarme"], S["kullkraft_kraftvarme"], S["gasskraft_kraftvarme"], S["elkjel_MW"], S["varmelager_MWh"],
+             S["gasskjel_MW"]],
+        ]
+
+    def _forbruksvalg(self):
+        if self.hent_forbruk is not None:
+            fp = self.hent_forbruk()
+        else:
+            fp = {k: copy.deepcopy(self.scen[k]) for k in ("husholdninger", "tjenesteyting", "industri", "transport")}
+        self.forbruk_info.value = (
+            "<div style='color:#52514e;font-size:0.92em'>Forbruket (boliger, næringsbygg, industri og transport) "
+            "velger du i fanen <b>Forbruk</b>. Her velger du hvordan elbilene lades.</div>")
+        a = fp["industri"]["ammoniakk"]["tonn_per_aar"]
+        if a > 0:
+            self.nh3_info.value = (f"<span style='color:#52514e;font-size:0.92em'>{_tall(a / 1000)} 000 tonn "
+                                   "ammoniakk per år. En større elektrolysør og et hydrogenlager lar fabrikken "
+                                   "bruke mer strøm når den er billig.</span>")
+        else:
+            self.nh3_info.value = ("<span style='color:#9a9893;font-size:0.92em'>Ingen ammoniakkfabrikk ennå "
+                                   "(velges i fanen Forbruk). Spakene under har ingen virkning.</span>")
+        return fp
+
+    def tilbakestill(self):
+        self.aar.value = 2018 if 2018 in self.aar.options else self.aar.options[0]
+        self._forbruksvalg()
+        self.lading.value = self.scen["transport"]["personbiler"]["lading"]
+        self.andel_v2g.value = self.basisvalg["andel_v2g"]
+        self.laveste_v2g.value = self.basisvalg["laveste_v2g"]
+        self.nh3_fleks.value = self.basisvalg["ammoniakk_fleks"]
+        self.h2_lager.value = self.basisvalg["hydrogenlager_dogn"]
+        for k, s in self.skyv.items():
+            s.value = self.basisvalg[k]
+        self.uke.value = 0
+        self._vis_v2g()
+        self._vis_avfall()
+
+    def gyldig(self):
+        if self.hent_forbruk is not None and hasattr(self.hent_forbruk, "__self__"):
+            return self.hent_forbruk.__self__.gyldig()
+        return None
+
+    def valg(self):
+        v = dict(self.basisvalg)
+        v.update({k: s.value for k, s in self.skyv.items()})
+        v.update(lading=self.lading.value, andel_v2g=self.andel_v2g.value, laveste_v2g=self.laveste_v2g.value,
+                 ammoniakk_fleks=self.nh3_fleks.value, hydrogenlager_dogn=self.h2_lager.value)
+        return v
+
+    def beregn(self, vaer):
+        from energia import kraftsystem
+        fp = self._forbruksvalg()
+        res = kraftsystem.simuler(self.scen, fp, self.valg(), vaer, kurver=True)
+        b = res["fjernvarmebehov_MW"]
+        self.fjv_info.value = (
+            f"<span style='color:#52514e;font-size:0.92em'>Fjernvarmebehov (fra fanen Forbruk): {_tall(b.sum() / 1000)} GWh "
+            f"i året, høyst {_tall(b.max())} MW. Varmen brukes i rekkefølgen: avfall, datasenter, "
+            "varmepumpe, kraftvarme, elkjel, gasskjel.</span>")
+        mwp = res.attrs["sol_tak_MWp"]
+        self.sol_info.value = (f"<span style='color:#52514e;font-size:0.92em'>Sol på tak: {_tall(mwp)} MWp "
+                               "(fra fanen Forbruk)</span>" if mwp > 0 else
+                               "<span style='color:#9a9893;font-size:0.92em'>Sol på tak: ingen (velges i fanen Forbruk)"
+                               "</span>")
+        return res
+
+    def nokkeltall(self, res):
+        from energia import kraftsystem
+        return kraftsystem.nokkeltall_system(res)
+
+    def info(self, res):
+        from energia import kraftsystem
+        timer = int((res["mangel_MW"] > 0.01).sum())
+        if not res.attrs["oversikt"]:
+            return ("Øya har ingen kraftverk ennå. Bygg kraftverk med skyveknappene, og trykk "
+                    "<b>Kjør simulering</b>.")
+        dom = (f"<b style='color:#1a7f37'>Ingen mangel på kraft i {self.aar.value}.</b> Test også de andre "
+               "værårene (knappen nederst)." if timer == 0 else
+               f"<b style='color:#b54708'>Mangel på kraft i {timer} timer i {self.aar.value}.</b>")
+        vm = int((res["varme_mangel_MW"] > 0.01).sum())
+        if res["fjernvarmebehov_MW"].sum() > 1:
+            dom += (f" <b style='color:#b54708'>Fjernvarmen dekkes ikke i {vm} timer.</b>" if vm else
+                    " Fjernvarmen er dekket hele året.")
+        return f"{dom} Lading av elbiler: {kraftsystem.LADING[res.attrs['lading']].lower()}."
+
+    def plott(self):
+        def uke(r, f):
+            if self.uke.value == 0:
+                start = plott._kaldeste_uke_start(r)
+                tittel = f"Kaldeste uke ({start:%d.%m.}–)"
+            else:
+                start = pd.Timestamp(f"{r.index[0].year}-01-01") + pd.Timedelta(weeks=self.uke.value - 1)
+                tittel = f"Uke {self.uke.value} ({start:%d.%m.}–)"
+            return plott.kraftsystem_uke(r, start, tittel)
+
+        return {
+            "En uke": uke,
+            "Per måned": lambda r, f: plott.kraftsystem_maaned(r),
+            "Lager gjennom året": lambda r, f: plott.lagre_gjennom_aaret(r),
+            "Fjernvarme": lambda r, f: plott.fjernvarme_system(r),
+            "Spillvarme": lambda r, f: plott.spillvarme_system(r),
+            "Mangel og overskudd": lambda r, f: plott.mangel_og_overskudd(r),
+            "Kostnader": lambda r, f: plott.systemkostnader(r.attrs["oversikt"], r["el_totalt_MW"].sum() / 1000),
+        }
+
+    def filnavn(self):
+        return f"kraftsystem_{self.aar.value}"
+
+    def test_alle_aar(self):
+        from energia import kraftsystem
+        self.knapp_test.disabled = True
+        try:
+            fp = self._forbruksvalg()
+
+            def fremdrift(aar):
+                self.test_status.value = f"<span style='color:#52514e'>Regner værår {aar} …</span>"
+            tabell = kraftsystem.test_alle_aar(self.scen, fp, self.valg(), fremdrift)
+            self.test_bilde.value = _png(plott.test_alle_aar(tabell))
+            ok = int((tabell["timer_mangel"] == 0).sum())
+            self.test_status.value = (
+                f"<b style='color:{'#1a7f37' if ok == len(tabell) else '#b54708'}'>{ok} av {len(tabell)} "
+                "værår uten mangel på kraft.</b>")
+            kol = {"timer_mangel": "Timer med mangel", "timer_varmemangel": "Timer uten nok fjernvarme", "ikke_levert_GWh": "Ikke levert (GWh)",
+                   "storste_underskudd_MW": "Største underskudd (MW)",
+                   "laveste_magasin": "Laveste magasin (%)", "snittpris": "Snittpris (NOK/kWh)",
+                   "tapt_GWh": "Tapt overskudd (GWh)", "co2_tonn": "CO₂ (tonn)", "kostnad_MNOK": "Kostnad (MNOK)"}
+            hode = "".join(f"<th style='text-align:right;padding:0 8px'>{v}</th>" for v in kol.values())
+            rader = "".join(
+                f"<tr><td>{aar}</td>" + "".join(
+                    f"<td style='text-align:right;padding:0 8px'>{_tall(r[k], 2 if k == 'snittpris' else None)}</td>"
+                    for k in kol) + "</tr>" for aar, r in tabell.iterrows())
+            self.test_tabell.value = (f"<table style='border-collapse:collapse'><tr><th>Værår</th>{hode}</tr>"
+                                      f"{rader}</table>")
+        finally:
+            self.knapp_test.disabled = False
+
+    def widget(self):
+        base = super().widget()
+        test = [_overskrift("Tåler systemet alle værårene?"),
+                w.HTML("<p style='max-width:820px'>Kjører det samme kraftsystemet med været fra hvert av de ti "
+                       "årene. Et godt system har ingen timer med mangel i noen av årene. (Tar litt tid.)</p>"),
+                self.knapp_test, self.test_status, self.test_bilde, self.test_tabell]
+        return w.VBox([base, *test])
+
+
+# ===========================================================================
+# Økt 4b: forbruket (alle valgene, uten plott)
+# ===========================================================================
+
+
+class ForbruksPanel:
+    """Alle forbruksvalgene samlet, uten plott. Plottene finnes i økt 1 og 2."""
+
+    TITLER = {"husholdninger": "Husholdninger: boliger, oppvarming, solceller på tak",
+              "tjenesteyting": "Tjenesteyting og turisme", "industri": "Industri", "transport": "Transport"}
+
+    def __init__(self, scenarionavn="energia_basis"):
+        from energia.sektorer import transport
+        self.scen = scenario.last_scenario(scenarionavn)
+        self.deler = {
+            "husholdninger": HusholdningPanel(scenarionavn, kjor_straks=False),
+            "tjenesteyting": TjenesteytingPanel(scenarionavn, kjor_straks=False),
+            "industri": IndustriPanel(scenarionavn, kjor_straks=False),
+            "transport": TransportPanel(scenarionavn, kjor_straks=False),
+        }
+        self.resultat = None
+        self.forrige = None
+        self.knapp = w.Button(description="Vis sammendrag", icon="calculator", button_style="primary",
+                              layout=w.Layout(width="200px", height="38px"))
+        self.knapp.on_click(lambda _: self.oppdater())
+        self.knapp_tilbake = w.Button(description="Tilbakestill alt", icon="undo",
+                                      layout=w.Layout(width="200px", height="38px"))
+        self.knapp_tilbake.on_click(lambda _: self.tilbakestill())
+        self.sammendrag = w.HTML()
+        self.oppdater()
+
+    def _kontroller(self, navn):
+        panel = self.deler[navn]
+        skjul = {id(panel.aar)}
+        if navn == "transport":
+            skjul.add(id(panel.lading))  # ladingen velges under «Eget kraftsystem»
+        kolonner = [w.VBox([x for x in k if id(x) not in skjul]) for k in panel.kolonner()]
+        return w.HBox(kolonner, layout=w.Layout(flex_flow="row wrap", grid_gap="24px"))
+
+    def parametre(self):
+        """Forbruksforutsetningene slik de er stilt inn: {sektor: parametre}."""
+        return {k: p.parametre() for k, p in self.deler.items()}
+
+    def gyldig(self):
+        for p in self.deler.values():
+            feil = p.gyldig()
+            if feil:
+                return f"Forbruk: {feil}"
+        return None
+
+    def tilbakestill(self):
+        for p in self.deler.values():
+            p.tilbakestill()
+        self.oppdater()
+
+    def oppdater(self):
+        from energia import kraftsystem
+        feil = self.gyldig()
+        if feil:
+            self.sammendrag.value = f"<b style='color:#b54708'>{feil}</b>"
+            return
+        fp = self.parametre()
+        fb = kraftsystem.forbruk(self.scen, fp, klima.hent_vaeraar(2018), fp["transport"]["personbiler"]["lading"])
+        self.forrige, self.resultat = self.resultat, fb
+        fo = self._tall(self.forrige) if self.forrige is not None else {}
+        self.sammendrag.value = _tabell_html(
+            self._tall(fb), fo, "Værår 2018. Strømmen til fjernvarme (varmepumper, elkjel) og fleksibel "
+            "lading kommer i tillegg; den bestemmes av kraftsystemet du bygger.")
+
+    @staticmethod
+    def _tall(fb):
+        sektorer = {"husholdninger": "husholdninger", "tjenesteyting": "tjenesteyting og turisme",
+                    "industri": "industri", "transport": "transport"}
+        total = sum(fb[f"el_{k}_MW"] for k in sektorer)
+        t = {"Strømforbruk (GWh/år)": total.sum() / 1000}
+        for k, navn in sektorer.items():
+            t[f"  – {navn} (GWh)"] = fb[f"el_{k}_MW"].sum() / 1000
+        t.update({
+            "Høyeste forbruk, topplast (MW)": total.max(),
+            "Laveste forbruk (MW)": total.min(),
+            "Fjernvarmebehov (GWh)": fb["fjernvarmebehov_MW"].sum() / 1000,
+            "Fjernvarme, høyeste behov (MW)": fb["fjernvarmebehov_MW"].max(),
+            "Solceller på tak (MWp)": fb.attrs["sol_tak_MWp"],
+            "Solproduksjon på tak (GWh)": fb["sol_tak_MW"].sum() / 1000,
+        })
+        return t
+
+    def widget(self):
+        akk = w.Accordion(children=[self._kontroller(k) for k in self.deler])
+        for i, k in enumerate(self.deler):
+            akk.set_title(i, self.TITLER[k])
+        akk.selected_index = 0
+        return w.VBox([
+            w.HTML("<p style='max-width:820px'>Her velger du forbruket på Energia: de samme valgene som i økt 1 "
+                   "og 2, men uten plott. Åpne en sektor for å endre den. Trykk <b>Vis sammendrag</b> for å se "
+                   "hva valgene gir, og gå så til <b>Eget kraftsystem</b>.</p>"),
+            akk,
+            w.HBox([self.knapp, self.knapp_tilbake], layout=w.Layout(margin="16px 0")),
+            _overskrift("Sammendrag"), self.sammendrag,
+        ])
+
+    def _ipython_display_(self):
+        display(self.widget())
+
+
+# ===========================================================================
+# Økt 4b: kraftmarked
+# ===========================================================================
+
+
+class MarkedPanel:
+    """Kraftprisene fra kraftsystemet som er bygget under «Eget kraftsystem»."""
+
+    FANER = ["Pris gjennom året", "Varighetskurve", "Per måned", "Hvem satte prisen?", "Lønner det seg?"]
+
+    def __init__(self, hent_system):
+        self.hent_system = hent_system
+        self.resultat = None
+        self.forklaring = w.HTML(
+            "<p style='max-width:820px'>Prisene kommer fra kraftsystemet du har bygget under <b>Eget "
+            "kraftsystem</b>. Hver time sorteres tilbudene fra kraftverkene etter pris (merit order), og det "
+            "dyreste kraftverket som trengs for å dekke forbruket, setter prisen. Endrer du kraftsystemet, "
+            "kjør simuleringen der og kom tilbake hit.</p>")
+        self.tabell = w.HTML()
+        self._bilder = {n: w.Image(format="png", layout=w.Layout(width="100%", max_width="900px"))
+                        for n in self.FANER}
+        self.faner = w.Tab(children=list(self._bilder.values()))
+        for i, n in enumerate(self.FANER):
+            self.faner.set_title(i, n)
+
+        self.dag = _skyv("Dag i året", 1, 365)
+        self.time = _skyv("Klokkeslett", 0, 23)
+        self.dag.observe(lambda _: self._vis_kurve(), "value")
+        self.time.observe(lambda _: self._vis_kurve(), "value")
+        self.snarveier = {
+            "Dyreste time": lambda r: r["pris_NOK_per_kWh"].idxmax(),
+            "Billigste time": lambda r: r["pris_NOK_per_kWh"].idxmin(),
+            "Høyeste forbruk": lambda r: r["el_totalt_MW"].idxmax(),
+            "Lavest forbruk": lambda r: r["el_totalt_MW"].idxmin(),
+        }
+        knapper = []
+        for navn, finn in self.snarveier.items():
+            b = w.Button(description=navn, layout=w.Layout(width="150px"))
+            b.on_click(lambda _, finn=finn: self._gaa_til(finn(self.resultat)))
+            knapper.append(b)
+        self.snarvei_rad = w.HBox(knapper, layout=w.Layout(flex_flow="row wrap", grid_gap="6px"))
+        self.kurvebilde = w.Image(format="png", layout=w.Layout(width="100%", max_width="900px"))
+        self.nedlasting = w.HTML()
+
+    def _gaa_til(self, tid):
+        self._stille = True
+        self.dag.value = int(tid.dayofyear)
+        self._stille = False
+        self.time.value = int(tid.hour)
+        self._vis_kurve()
+
+    def _vis_kurve(self):
+        if self.resultat is None or getattr(self, "_stille", False):
+            return
+        r = self.resultat
+        i = (self.dag.value - 1) * 24 + self.time.value
+        tid = r.index[i]
+        forbruk = r["el_totalt_MW"].iloc[i] + r["lading_batteri_MW"].iloc[i]
+        tittel = f"Tilbudskurve {tid:%d.%m. kl. %H}–{tid.hour + 1:02d}: prisen satt av {r['prissetter'].iloc[i].lower()}"
+        self.kurvebilde.value = _png(plott.tilbudskurve(r.attrs["kurver"][i], forbruk, r["pris_NOK_per_kWh"].iloc[i],
+                                                        tittel, r.attrs["pristak"]))
+
+    def oppdater(self):
+        from energia import kraftsystem
+        system = self.hent_system()
+        r = system.resultat
+        if r is None:
+            self.tabell.value = "<p>Kjør simuleringen under <b>Eget kraftsystem</b> først.</p>"
+            return
+        if r is self.resultat:
+            return
+        ny = self.resultat is None
+        self.resultat = r
+        fo = kraftsystem.nokkeltall_marked(system.forrige) if system.forrige is not None else {}
+        info = f"Værår {r.attrs['aar']}."
+        if not r.attrs["oversikt"]:
+            info += (" <b style='color:#b54708'>Øya har ingen kraftverk ennå, så prisen er lik pristaket hele "
+                     "året. Bygg kraftverk under «Eget kraftsystem».</b>")
+        self.tabell.value = _tabell_html(kraftsystem.nokkeltall_marked(r), fo, info)
+        lag = {
+            "Pris gjennom året": lambda: plott.pris_gjennom_aaret(r),
+            "Varighetskurve": lambda: plott.pris_varighet(r, system.forrige),
+            "Per måned": lambda: plott.pris_maaned(r),
+            "Hvem satte prisen?": lambda: plott.prissettere(r),
+            "Lønner det seg?": lambda: plott.inntekt_og_kostnad(r.attrs["oversikt"]),
+        }
+        for n, f in lag.items():
+            self._bilder[n].value = _png(f())
+        if ny:
+            self._gaa_til(r["pris_NOK_per_kWh"].idxmax())
+        else:
+            self._vis_kurve()
+        kol = ["el_totalt_MW", "lading_batteri_MW", "pris_NOK_per_kWh", "prissetter"] + \
+              [k for k in r.columns if k.startswith("prod_") or k == "vannverdi_NOK_per_kWh"]
+        utvalg = r[kol]
+        navn = f"kraftmarked_{r.attrs['aar']}"
+        eksport.lagre_csv(utvalg, f"{navn}.csv")
+        self.nedlasting.value = (
+            eksport.nedlastingslenke(utvalg, f"{navn}.csv", "Last ned priser (CSV for Excel)", "excel")
+            + eksport.nedlastingslenke(utvalg, f"{navn}_standard.csv", "Last ned CSV (standardformat)", "standard"))
+
+    def widget(self):
+        return w.VBox([
+            self.forklaring,
+            _overskrift("Resultater"), self.tabell,
+            _overskrift("Plott"), self.faner,
+            _overskrift("Merit order for én time"),
+            w.HTML("<p style='max-width:820px'>Velg en time og se tilbudene fra kraftverkene sortert etter "
+                   "pris. Der den loddrette streken (forbruket) krysser trappen, finner du prisen.</p>"),
+            self.snarvei_rad, w.HBox([self.dag, self.time], layout=w.Layout(flex_flow="row wrap")),
+            self.kurvebilde,
+            _overskrift("Last ned data"), self.nedlasting,
+        ])
+
+    def _ipython_display_(self):
+        display(self.widget())
+
+
+# ===========================================================================
 # Velger: én notebook per økt, med faner som velges med knapper
 # ===========================================================================
 
@@ -1302,7 +1772,7 @@ class Velgerpanel:
         self.paneler = {}
         self.ledetekst = ledetekst
         self.velger = w.ToggleButtons(options=[(e, n) for e, n, _ in valg],
-                                      style={"button_width": "170px"})
+                                      style={"button_width": "190px"})
         self.innhold = w.VBox()
         self.velger.observe(lambda _: self._vis(), "value")
         self._vis()
@@ -1317,16 +1787,21 @@ class Velgerpanel:
         """Resultatet fra panelet som er valgt nå."""
         return getattr(self.panel, "resultat", None)
 
-    def _vis(self):
-        nokkel = self.velger.value
+    def hent(self, nokkel):
+        """Panelet for nokkel; lages hvis det ikke finnes ennå."""
         if nokkel not in self.paneler:
             self.paneler[nokkel] = self._valg[nokkel]()
-        panel = self.paneler[nokkel]
+        return self.paneler[nokkel]
+
+    def _vis(self):
+        panel = self.hent(self.velger.value)
         if isinstance(panel, Kostnadssammenligning):
             panel.synkroniser()
             panel.oppdater()
         elif isinstance(panel, SamletPanel) and panel.resultat is not None:
             panel.kjor()
+        elif isinstance(panel, MarkedPanel):
+            panel.oppdater()
         self.innhold.children = [panel.widget()]
 
     def _ipython_display_(self):
@@ -1386,11 +1861,12 @@ def okt1_forbruk():
 
 def okt2_varme_og_transport():
     """Økt 2: varmepumper, termisk kraft og transport."""
-    return Velgerpanel([
+    velger = Velgerpanel([
         ("Varmepumper", "varmepumper", VarmepumpePanel),
         ("Termisk kraft", "termisk", TermiskPanel),
         ("Transport", "transport", TransportPanel),
     ], "Velg tema:")
+    return velger
 
 
 def okt3_fornybar():
@@ -1406,18 +1882,10 @@ def okt4a_kjernekraft_og_fossil():
 
 def okt4b_kraftsystem_og_marked():
     """Økt 4b: Energia som eget kraftsystem, og kraftmarkedet."""
-    return Velgerpanel([
-        ("Eget kraftsystem", "system", lambda: Plassholder(
-            "Energia som eget kraftsystem",
-            "<ul><li>Øya starter uten kraftverk – dere bygger opp fra egne valg</li>"
-            "<li>Alt forbruk mot all produksjon, time for time, med batterier og vannmagasin</li>"
-            "<li>Mål: aldri mangel på kraft. Antall timer med underskudd, største underskudd, "
-            "overskudd som går tapt</li><li>Test mot alle ti værårene: tåler systemet det "
-            "verste året?</li><li>Samlet årskostnad og CO₂-utslipp</li></ul>")),
-        ("Kraftmarked", "marked", lambda: Plassholder(
-            "Kraftmarked",
-            "<ul><li>Merit order: kraftverkene sorteres etter marginalkostnad; det dyreste som "
-            "trengs, setter prisen hver time</li><li>Vannverdi: vannet i magasinet er mer verdt "
-            "jo lavere magasinet er</li><li>Batterier lader når prisen er lav</li>"
-            "<li>Kraftpris time for time gjennom året, og inntekt per teknologi</li></ul>")),
+    velger = None
+    velger = Velgerpanel([
+        ("1. Forbruk", "forbruk", ForbruksPanel),
+        ("2. Eget kraftsystem", "system", lambda: KraftsystemPanel(velger.hent("forbruk").parametre)),
+        ("3. Kraftmarked", "marked", lambda: MarkedPanel(lambda: velger.hent("system"))),
     ], "Velg del:")
+    return velger

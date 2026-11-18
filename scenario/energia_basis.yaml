@@ -505,3 +505,105 @@ produksjon:
     fast_drift_MNOK_per_MW_aar: 0.15
     variabel_NOK_per_kWh: 0.05
     levetid_aar: 30
+
+
+# =============================================================================
+# Eget kraftsystem og kraftmarked (økt 4b)
+# =============================================================================
+# Øya starter uten kraftverk. Kraftsystemet styres av et kraftmarked: hver time
+# sorteres tilbudene etter pris (merit order), og det dyreste som trengs, setter
+# prisen. Lagrene (vannmagasin, batterier, bilbatterier, hydrogenlager) byr med
+# verdien av energien de har lagret.
+# =============================================================================
+
+kraftsystem:
+  pristak_NOK_per_kWh: 46            # Nord Pool: 4000 €/MWh × ca. 11,5 NOK/€
+  prisvindu_timer: 24                # lagrene sammenligner med forventet snittpris neste døgn
+
+  vannverdi:
+    normal_NOK_per_kWh: 0.50         # vannverdien når magasinet er normalt fylt for årstiden
+    folsomhet: 0.12                  # vannverdien ganges med e (2,7) for hver 12 % under normalen
+    laveste_normalfylling: 0.15      # normal fyllingsgrad i slutten av april
+    laveste_NOK_per_kWh: 0.05        # vannet byr aldri billigere enn vind og sol (unntatt ved overløp)
+
+  batteri:
+    navn: "Batterier"
+    kortnavn: "Batteri"
+    virkningsgrad: 0.90              # tur–retur
+    investering_MNOK_per_MW: 1.0     # omformer og nettilknytning
+    investering_MNOK_per_GWh_magasin: 3000   # battericeller: 3 MNOK per MWh
+    fast_drift_MNOK_per_MW_aar: 0.03
+    variabel_NOK_per_kWh: 0.0
+    levetid_aar: 15
+
+  bilbatterier:
+    kWh_per_bil: 60
+    lader_kW: 7                      # lader hjemme eller på jobb
+    hoyeste_ladenivaa: 0.80          # batteriet lades sjelden helt fullt
+    laveste_ladenivaa_smart: 0.65    # med smart lading vil eierne ha minst så mye på batteriet
+    laveste_ladenivaa_v2g: 0.40      # standardverdi for dem som leverer strøm tilbake (V2G)
+    andel_v2g: 0.5                   # standardverdi: andel av bileierne som deltar i V2G
+    slitasje_NOK_per_kWh: 0.40       # ekstra slitasje per kWh som leveres tilbake til nettet
+    utladingstap: 0.08               # tap i lader og batteri når strømmen sendes tilbake
+    # Andel av bilene som står koblet til en lader, kl. 00–23
+    tilkoblet: [0.85, 0.85, 0.85, 0.85, 0.85, 0.80, 0.65, 0.45, 0.35, 0.30, 0.30, 0.30,
+                0.30, 0.30, 0.35, 0.40, 0.50, 0.60, 0.70, 0.75, 0.80, 0.82, 0.85, 0.85]
+    # Når bilene kjøres (relativ fordeling av døgnets kjøring), kl. 00–23
+    kjoring: [0.5, 0.3, 0.2, 0.2, 0.3, 1, 3, 8, 8, 5, 4, 4, 5, 5, 6, 8, 9, 8, 6, 5, 4, 3, 2, 1]
+
+  ammoniakk:                         # fleksibel produksjon: større elektrolysør + hydrogenlager
+    navn: "Fleksibel ammoniakk (ekstra elektrolysør og hydrogenlager)"
+    kortnavn: "Fleksibel ammoniakk"
+    investering_MNOK_per_MW: 10      # ekstra elektrolysekapasitet
+    investering_MNOK_per_GWh_magasin: 100    # hydrogenlager, regnet i strømmen som lager hydrogenet
+    fast_drift_MNOK_per_MW_aar: 0.2
+    variabel_NOK_per_kWh: 0.0
+    levetid_aar: 20
+
+  avfall:
+    navn: "Avfallsforbrenning (kraftvarme)"
+    kortnavn: "Avfall"
+    # Anlegget betales av avfallsgebyret og fjernvarmen; her regnes ingen kostnad for strømmen
+    investering_MNOK_per_MW: 0
+    fast_drift_MNOK_per_MW_aar: 0
+    variabel_NOK_per_kWh: 0.0
+    levetid_aar: 30
+
+  # --- Fjernvarme ---------------------------------------------------------------
+  # Fjernvarmebehovet (fra husholdninger og tjenesteyting) må dekkes hver time.
+  # Rekkefølge: avfall → spillvarme fra datasenter → sjøvannsvarmepumpe →
+  # kraftvarme fra kull/gass → elkjel med varmelager → gasskjel.
+  fjernvarme:
+    datasenter_spillvarme_C: 35      # temperaturen på spillvarmen fra serverne
+    varmepumpe_fjv:
+      navn: "Sjøvannsvarmepumpe (fjernvarme)"
+      kortnavn: "Sjøvannsvarmepumpe"
+      investering_MNOK_per_MW: 10    # per MW varme
+      fast_drift_MNOK_per_MW_aar: 0.15
+      variabel_NOK_per_kWh: 0.0
+      levetid_aar: 25
+    spillvarmepumpe:
+      navn: "Varmepumpe for spillvarme fra datasenter"
+      kortnavn: "Spillvarmepumpe"
+      investering_MNOK_per_MW: 7
+      fast_drift_MNOK_per_MW_aar: 0.12
+      variabel_NOK_per_kWh: 0.0
+      levetid_aar: 25
+    elkjel:
+      navn: "Elkjel med varmelager"
+      kortnavn: "Elkjel"
+      virkningsgrad: 0.99
+      investering_MNOK_per_MW: 1.0
+      investering_MNOK_per_GWh_magasin: 30   # varmelager (stor tank): 0,03 MNOK per MWh
+      fast_drift_MNOK_per_MW_aar: 0.02
+      variabel_NOK_per_kWh: 0.0
+      levetid_aar: 25
+    gasskjel:
+      navn: "Gasskjel (spisslast)"
+      kortnavn: "Gasskjel"
+      brensel: gass
+      virkningsgrad: 0.95
+      investering_MNOK_per_MW: 1.0
+      fast_drift_MNOK_per_MW_aar: 0.02
+      variabel_NOK_per_kWh: 0.01
+      levetid_aar: 30

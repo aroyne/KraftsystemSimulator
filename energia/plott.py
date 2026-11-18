@@ -643,3 +643,415 @@ def elbil_mot_fossilbil(kWh_el, kWh_fossil, co2_fossil_g):
         _stil(ax, tittel, enhet)
     fig.tight_layout()
     return fig
+
+
+# ---------------------------------------------------------------------------
+# Økt 4b: eget kraftsystem og kraftmarked
+# ---------------------------------------------------------------------------
+
+# Hver teknologi trenger sin egen farge i stablene; beslektede teknologier får nyanser
+SYSTEMFARGE = {
+    "kjernekraft": FIOLETT, "avfall": "#a3785c", "elvekraft": "#7fb0ea", "vannkraft": BLAA,
+    "vind_land": TURKIS, "havvind": "#0f7a55", "sol": GUL, "sol_tak": "#f5c94d",
+    "kullkraft": MOERKGRAA, "gasskraft": ORANSJE, "gassturbin": "#f4a07c",
+    "batteri": ROSA, "bilbatterier": "#b34d80", "ammoniakk": GROENN, "mangel": ROED, "ingen": GRAA,
+}
+
+
+def _systemstabel(res):
+    from energia.kraftsystem import NAVN, TEKNOLOGIER
+    return [(f"prod_{n}_MW", NAVN[n], SYSTEMFARGE[n]) for n in TEKNOLOGIER if f"prod_{n}_MW" in res
+            and res[f"prod_{n}_MW"].sum() > 0]
+
+
+def _maanedsakse(ax):
+    ax.xaxis.set_major_locator(mdates.MonthLocator())
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%b"))
+
+
+def kraftsystem_uke(res, start, tittel):
+    """Produksjon stablet mot forbruket i én uke, med pris under."""
+    u = _uke(res, start)
+    stabel = _systemstabel(u)
+    fig, (ax, ax_p) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, gridspec_kw={"height_ratios": [3, 1.2]})
+    if stabel:
+        ax.stackplot(u.index, [u[k] for k, _, _ in stabel], colors=[f for _, _, f in stabel],
+                     labels=[n for _, n, _ in stabel], edgecolor="white", linewidth=0.3)
+    levert = sum(u[k] for k, _, _ in stabel) if stabel else 0 * u["el_totalt_MW"]
+    if u["mangel_MW"].max() > 0.01:
+        ax.fill_between(u.index, levert, levert + u["mangel_MW"], color=ROED, alpha=0.35,
+                        hatch="///", edgecolor=ROED, linewidth=0, label="Mangel på kraft")
+    ax.plot(u.index, u["el_totalt_MW"], color=SVART, linewidth=1.8, label="Forbruk")
+    if u["lading_batteri_MW"].max() > 0.01:
+        ax.plot(u.index, u["el_totalt_MW"] + u["lading_batteri_MW"], color=SVART, linewidth=1,
+                linestyle="--", label="Forbruk + lading av batterier")
+    topp = max((u["el_totalt_MW"] + u["lading_batteri_MW"]).max(), float(np.max(levert + u["mangel_MW"])))
+    ax.set_ylim(0, topp * 1.3)
+    _stil(ax, tittel, "MW")
+    h, l = ax.get_legend_handles_labels()
+    ax.legend(h, l, frameon=False, loc="upper left", ncol=4, fontsize=8.5)
+
+    ax_p.step(u.index, u["pris_NOK_per_kWh"], where="post", color=SVART, linewidth=1.5)
+    tak = res.attrs["pristak"]
+    p_maks = u["pris_NOK_per_kWh"].max()
+    if p_maks >= tak - 1e-9:
+        under = u["pris_NOK_per_kWh"][u["pris_NOK_per_kWh"] < tak - 1e-9]
+        ax_p.set_ylim(0, max(under.max() if len(under) else 1, 0.5) * 1.5)
+        ax_p.text(0.99, 0.92, f"Pristak ({tak:.0f} NOK/kWh) i {(u['pris_NOK_per_kWh'] >= tak - 1e-9).sum()} timer: "
+                  "utenfor skalaen", transform=ax_p.transAxes, ha="right", va="top", fontsize=8.5, color=ROED)
+    else:
+        ax_p.set_ylim(0, max(p_maks, 0.1) * 1.25)
+    _stil(ax_p, "", "NOK/kWh")
+    ax_p.set_title("Kraftpris", loc="left", fontsize=10)
+    _datoakse(ax_p)
+    fig.tight_layout()
+    return fig
+
+
+def kraftsystem_maaned(res):
+    """Produksjon per måned (stablet), forbruk som strek og mangel i rødt."""
+    stabel = _systemstabel(res)
+    m = res.groupby(res.index.month)
+    fig, ax = plt.subplots(figsize=(9, 4.6))
+    bunn = np.zeros(12)
+    for k, navn, farge in stabel:
+        v = m[k].sum().values / 1000
+        ax.bar(range(12), v, bottom=bunn, color=farge, label=navn, width=0.7, edgecolor="white", linewidth=0.8)
+        bunn += v
+    mangel = m["mangel_MW"].sum().values / 1000
+    if mangel.sum() > 0.001:
+        ax.bar(range(12), mangel, bottom=bunn, color="none", edgecolor=ROED, hatch="///", width=0.7,
+               linewidth=0.8, label="Mangel på kraft")
+    forbruk = m["el_totalt_MW"].sum().values / 1000
+    ax.plot(range(12), forbruk, color=SVART, marker="o", linewidth=2, markersize=5, label="Forbruk")
+    ax.set_xticks(range(12), MAANEDER)
+    ax.set_ylim(0, max(bunn.max(), (bunn + mangel).max(), forbruk.max()) * 1.3)
+    _stil(ax, "Produksjon og forbruk per måned", "GWh")
+    ax.legend(frameon=False, loc="upper center", ncol=5, fontsize=8.5)
+    fig.tight_layout()
+    return fig
+
+
+def lagre_gjennom_aaret(res):
+    """Fyllingsgrad i vannmagasinet, batteriene, bilbatteriene og hydrogenlageret."""
+    deler = []
+    if "magasin_fyllingsgrad" in res:
+        deler.append(("magasin_fyllingsgrad", f"Vannmagasinet ({res.attrs['magasin_GWh']:.0f} GWh fullt)", BLAA))
+    for kol, navn, farge in [("batteri_ladenivaa", "Batteriene", ROSA),
+                             ("bilbatterier_ladenivaa", "Bilbatteriene (alle elbilene samlet)", SYSTEMFARGE["bilbatterier"]),
+                             ("hydrogenlager_fylling", "Hydrogenlageret", GROENN),
+                             ("varmelager_fylling", "Varmelageret (fjernvarme)", ROED)]:
+        if kol in res:
+            deler.append((kol, navn, farge))
+    if not deler:
+        return tom_figur("Ingen lagre ennå. Bygg vannkraft med magasin eller batterier.")
+    fig, akser = plt.subplots(len(deler), 1, figsize=(9, 2.2 * len(deler) + 0.6), sharex=True, squeeze=False)
+    for ax, (kol, navn, farge) in zip(akser[:, 0], deler):
+        if kol == "magasin_fyllingsgrad":
+            dogn = res[[kol, "magasin_normal"]].resample("D").mean()
+            ax.fill_between(dogn.index, 100 * dogn[kol], color=farge, alpha=0.8, linewidth=0, label="Fyllingsgrad")
+            ax.plot(dogn.index, 100 * dogn["magasin_normal"], color=SVART, linestyle="--", linewidth=1.3,
+                    label="Normal for årstiden")
+            ax.legend(frameon=False, loc="lower right", fontsize=8.5)
+        else:
+            ax.plot(res.index, 100 * res[kol], color=farge, linewidth=0.6)
+            ax.set_ylabel("%")
+        ax.set_ylim(0, 105)
+        _stil(ax, navn, "%")
+    _maanedsakse(akser[-1, 0])
+    fig.tight_layout()
+    return fig
+
+
+def mangel_og_overskudd(res):
+    """Energi som manglet, og overskudd som gikk tapt, per måned."""
+    m = res.groupby(res.index.month)
+    mangel = m["mangel_MW"].sum().values / 1000
+    from energia.kraftsystem import NAVN, TEKNOLOGIER
+    tapt = m["overskudd_tapt_MW"].sum().values / 1000
+    timer = m["mangel_MW"].apply(lambda s: (s > 0.01).sum()).values
+    fig, ax = plt.subplots(figsize=(9, 4.6))
+    x = np.arange(12)
+    ax.bar(x - 0.18, mangel, width=0.36, color=ROED, label="Mangel på kraft")
+    bunn = np.zeros(12)
+    for navn in TEKNOLOGIER:  # tapt overskudd stablet etter kilde
+        kol = f"tapt_{navn}_MW"
+        if kol not in res:
+            continue
+        v = m[kol].sum().values / 1000
+        etikett = "Vann som rant over" if navn == "vannkraft" else f"Tapt {NAVN[navn].lower()}"
+        ax.bar(x + 0.18, v, bottom=bunn, width=0.36, color=SYSTEMFARGE[navn], label=etikett,
+               edgecolor="white", linewidth=0.6)
+        bunn += v
+    for i in range(12):
+        if timer[i] > 0:
+            ax.text(x[i] - 0.18, mangel[i], f"{timer[i]} t", ha="center", va="bottom", fontsize=8, color=ROED)
+    ax.set_xticks(x, MAANEDER)
+    topp = max(mangel.max(), tapt.max(), 0.1)
+    ax.set_ylim(0, topp * 1.35)
+    _stil(ax, "Mangel (rødt) og tapt overskudd per måned (tallene: timer med mangel)", "GWh")
+    ax.legend(frameon=False, loc="upper center", ncol=3, fontsize=8.5)
+    fig.tight_layout()
+    return fig
+
+
+def systemkostnader(oversikt, forbruk_GWh):
+    """Årskostnad per teknologi, fordelt på kapital, fast drift og variable kostnader."""
+    if not oversikt:
+        return tom_figur("Ingen kraftverk ennå.")
+    navn = list(oversikt)[::-1]
+    deler = [("kapital_MNOK", "Kapital", BLAA), ("fast_drift_MNOK", "Fast drift", ORANSJE),
+             ("variabel_MNOK", "Brensel, CO₂ og variabel drift", GUL)]
+    fig, ax = plt.subplots(figsize=(9, 0.45 * len(navn) + 1.8))
+    venstre = np.zeros(len(navn))
+    for k, etikett, farge in deler:
+        v = np.array([oversikt[n][k] for n in navn])
+        ax.barh(range(len(navn)), v, left=venstre, color=farge, label=etikett, height=0.65,
+                edgecolor="white", linewidth=1)
+        venstre += v
+    for i in range(len(navn)):
+        ax.text(venstre[i] + venstre.max() * 0.01, i, f"{venstre[i]:,.0f}".replace(",", " "), va="center",
+                fontsize=9, color=MOERKGRAA)
+    ax.set_yticks(range(len(navn)), [oversikt[n]["navn"] for n in navn])
+    ax.set_xlim(0, max(venstre.max(), 1) * 1.15)
+    total = venstre.sum()
+    ax.set_xlabel("MNOK per år")
+    _stil(ax, f"Årskostnad: {total:,.0f} MNOK per år (kraft og fjernvarme)".replace(",", " "), "")
+    ax.grid(axis="x", color=RUTENETT, linewidth=0.8)
+    ax.grid(axis="y", visible=False)
+    ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.15 - 0.3 / len(navn)), ncol=3, fontsize=9)
+    fig.tight_layout()
+    return fig
+
+
+def test_alle_aar(tabell):
+    """Timer med mangel og laveste fyllingsgrad for hvert værår."""
+    har_magasin = tabell["laveste_magasin"].notna().any()
+    fig, akser = plt.subplots(2 if har_magasin else 1, 1, figsize=(9, 5.2 if har_magasin else 3.4),
+                              sharex=True, squeeze=False)
+    ax = akser[0, 0]
+    x = np.arange(len(tabell))
+    farger = [ROED if v > 0 else GROENN for v in tabell["timer_mangel"]]
+    ax.bar(x, tabell["timer_mangel"], color=farger, width=0.6)
+    for i, v in enumerate(tabell["timer_mangel"]):
+        ax.text(i, v, f"{v}", ha="center", va="bottom", fontsize=9, color=MOERKGRAA)
+    ax.set_ylim(0, max(tabell["timer_mangel"].max(), 1) * 1.25)
+    ok = (tabell["timer_mangel"] == 0).sum()
+    _stil(ax, f"Timer med mangel på kraft: {ok} av {len(tabell)} år uten mangel", "timer")
+    if har_magasin:
+        ax = akser[1, 0]
+        ax.bar(x, tabell["laveste_magasin"], color=BLAA, width=0.6)
+        ax.set_ylim(0, 100)
+        _stil(ax, "Laveste fyllingsgrad i vannmagasinet", "%")
+    akser[-1, 0].set_xticks(x, [str(a) for a in tabell.index])
+    fig.tight_layout()
+    return fig
+
+
+def _prisakse(ax, pris, tak):
+    under = pris[pris < tak - 1e-9]
+    toppen = max(under.max() if len(under) else 1.0, 0.2) * 1.3
+    ax.set_ylim(min(0, pris.min()), toppen)
+    n_tak = int((pris >= tak - 1e-9).sum())
+    if n_tak:
+        ax.text(0.99, 0.95, f"{n_tak} timer med pristak ({tak:.0f} NOK/kWh), utenfor skalaen",
+                transform=ax.transAxes, ha="right", va="top", fontsize=9, color=ROED)
+
+
+def pris_gjennom_aaret(res):
+    p = res["pris_NOK_per_kWh"]
+    fig, ax = plt.subplots(figsize=(9, 4.2))
+    ax.plot(p.index, p.values, color=GRAA, linewidth=0.4, label="Time for time")
+    dogn = p.resample("D").mean()
+    ax.plot(dogn.index, dogn.values.clip(max=res.attrs["pristak"]), color=SVART, linewidth=1.6,
+            label="Døgnsnitt")
+    if "vannverdi_NOK_per_kWh" in res:
+        vv = res["vannverdi_NOK_per_kWh"].resample("D").mean()
+        ax.plot(vv.index, vv.values, color=BLAA, linewidth=1.4, linestyle="--", label="Vannverdi")
+    _prisakse(ax, p, res.attrs["pristak"])
+    _maanedsakse(ax)
+    _stil(ax, "Kraftpris gjennom året", "NOK/kWh")
+    ax.legend(frameon=False, loc="upper left", ncol=3, fontsize=9)
+    fig.tight_layout()
+    return fig
+
+
+def pris_varighet(res, forrige=None):
+    fig, ax = plt.subplots(figsize=(9, 4.2))
+    if forrige is not None and "pris_NOK_per_kWh" in forrige:
+        ax.plot(np.sort(forrige["pris_NOK_per_kWh"].values)[::-1], color=GRAA, linestyle="--", linewidth=1.5,
+                label="Forrige kjøring")
+    ax.plot(np.sort(res["pris_NOK_per_kWh"].values)[::-1], color=SVART, linewidth=2, label="Denne kjøringen")
+    _prisakse(ax, res["pris_NOK_per_kWh"], res.attrs["pristak"])
+    ax.set_xlim(0, 8760)
+    ax.set_xlabel("Antall timer i året med minst så høy pris")
+    _stil(ax, "Varighetskurve for kraftprisen", "NOK/kWh")
+    if forrige is not None:
+        ax.legend(frameon=False)
+    fig.tight_layout()
+    return fig
+
+
+def pris_maaned(res):
+    m = res["pris_NOK_per_kWh"].groupby(res.index.month).mean().values
+    fig, ax = plt.subplots(figsize=(9, 4))
+    ax.bar(range(12), m, color=BLAA, width=0.7)
+    for i, v in enumerate(m):
+        ax.text(i, v, f"{v:.2f}".replace(".", ","), ha="center", va="bottom", fontsize=8.5, color=MOERKGRAA)
+    ax.set_xticks(range(12), MAANEDER)
+    ax.set_ylim(0, max(m.max(), 0.1) * 1.2)
+    _stil(ax, "Snittpris per måned", "NOK/kWh")
+    fig.tight_layout()
+    return fig
+
+
+def tilbudskurve(kurve, forbruk, pris, tittel, tak):
+    """Merit order for én time: salgsbudene sortert etter pris, med forbruket som loddrett strek."""
+    from energia.kraftsystem import NAVN
+    fig, ax = plt.subplots(figsize=(9, 4.6))
+    x = 0.0
+    sett = set()
+    hoyeste = 0.0
+    for p, MW, navn in kurve:
+        if MW <= 0:
+            continue
+        etikett = NAVN.get(navn, navn) if navn not in sett else None
+        sett.add(navn)
+        ax.bar(x, p, width=MW, align="edge", color=SYSTEMFARGE.get(navn, GRAA), edgecolor="white",
+               linewidth=0.8, label=etikett)
+        x += MW
+        hoyeste = max(hoyeste, p)
+    ax.axvline(forbruk, color=SVART, linewidth=2, label=f"Forbruk ({forbruk:.0f} MW)")
+    mangel = pris >= tak - 1e-9
+    toppen = max(hoyeste, 0 if mangel else pris, 0.2) * 1.3
+    if not mangel:
+        ax.axhline(pris, color=ROED, linewidth=1.5, linestyle="--",
+                   label=f"Pris ({pris:.2f} NOK/kWh)".replace(".", ","))
+    else:
+        ax.text(0.99, 0.95, f"Mangel på kraft: prisen settes til pristaket ({tak:.0f} NOK/kWh)",
+                transform=ax.transAxes, ha="right", va="top", color=ROED, fontsize=9.5)
+    ax.set_xlim(0, max(x, forbruk) * 1.08 + 1)
+    ax.set_ylim(0, toppen)
+    ax.set_xlabel("MW (summen av tilbudene, billigst først)")
+    _stil(ax, tittel, "NOK/kWh")
+    ax.legend(frameon=False, loc="upper left", fontsize=8.5, ncol=2)
+    fig.tight_layout()
+    return fig
+
+
+def inntekt_og_kostnad(oversikt):
+    """Markedsinntekt og årskostnad per teknologi."""
+    navn = [n for n in oversikt if n != "ammoniakk" and not oversikt[n].get("varme")]
+    if not navn:
+        return tom_figur("Ingen kraftverk ennå.")
+    fig, ax = plt.subplots(figsize=(9, 0.6 * len(navn) + 1.8))
+    y = np.arange(len(navn))[::-1]
+    inntekt = np.array([oversikt[n]["inntekt_MNOK"] for n in navn])
+    kostnad = np.array([oversikt[n]["aarskostnad_MNOK"] for n in navn])
+    ax.barh(y + 0.19, inntekt, height=0.36, color=GROENN, label="Inntekt i markedet")
+    ax.barh(y - 0.19, kostnad, height=0.36, color=ORANSJE, label="Årskostnad")
+    for yi, i, k in zip(y, inntekt, kostnad):
+        r = i - k
+        ax.text(max(i, k, 0) + max(inntekt.max(), kostnad.max(), 1) * 0.01, yi,
+                f"{'+' if r >= 0 else '−'}{abs(r):,.0f}".replace(",", " "), va="center", fontsize=9,
+                color=GROENN if r >= 0 else ROED)
+    ax.set_yticks(y, [oversikt[n]["navn"] for n in navn])
+    ax.axvline(0, color=GRAA, linewidth=0.8)
+    ax.set_xlim(min(0, inntekt.min()) * 1.1, max(inntekt.max(), kostnad.max(), 1) * 1.2)
+    ax.set_xlabel("MNOK per år (tallet til høyre: overskudd eller underskudd)")
+    _stil(ax, "Lønner det seg? Inntekt i markedet mot årskostnad", "")
+    ax.grid(axis="x", color=RUTENETT, linewidth=0.8)
+    ax.grid(axis="y", visible=False)
+    ax.legend(frameon=False, loc="lower right", fontsize=9)
+    fig.tight_layout()
+    return fig
+
+
+def prissettere(res):
+    """Hvor mange timer hver teknologi satte prisen."""
+    from energia.kraftsystem import NAVN
+    tell = res["prissetter"].value_counts()
+    nokkel = {v: k for k, v in NAVN.items()}
+    fig, ax = plt.subplots(figsize=(9, 0.45 * len(tell) + 1.4))
+    y = np.arange(len(tell))[::-1]
+    ax.barh(y, tell.values, color=[SYSTEMFARGE.get(nokkel.get(n, ""), GRAA) for n in tell.index], height=0.65)
+    for yi, v in zip(y, tell.values):
+        ax.text(v + 30, yi, f"{v} t", va="center", fontsize=9, color=MOERKGRAA)
+    ax.set_yticks(y, tell.index)
+    ax.set_xlim(0, 8760 * 1.05 if tell.max() > 4000 else tell.max() * 1.2)
+    ax.set_xlabel("Timer i året")
+    _stil(ax, "Hvem satte prisen? (det dyreste kraftverket som trengtes)", "")
+    ax.grid(axis="x", color=RUTENETT, linewidth=0.8)
+    ax.grid(axis="y", visible=False)
+    fig.tight_layout()
+    return fig
+
+
+VARMEFARGE = {"avfall": SYSTEMFARGE["avfall"], "datasenter": BLAA, "varmepumpe": TURKIS, "kjernekraft": FIOLETT,
+              "kullkraft": MOERKGRAA, "gasskraft": ORANSJE, "elkjel": ROSA, "gasskjel": "#f4a07c"}
+
+
+def fjernvarme_system(res):
+    """Hvem dekker fjernvarmen gjennom året (døgnsnitt), og strømmen som går med."""
+    from energia.kraftsystem import VARMEKILDER
+    if res["fjernvarmebehov_MW"].sum() < 1:
+        return tom_figur("Ingen fjernvarme i forbruket (velges i økt 1).")
+    dogn = res.select_dtypes("number").resample("D").mean()
+    fig, (ax, ax_el) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, gridspec_kw={"height_ratios": [3, 1.2]})
+    kilder = [k for k in VARMEKILDER if f"varme_{k}_MW" in res]
+    if kilder:
+        ax.stackplot(dogn.index, [dogn[f"varme_{k}_MW"] for k in kilder], colors=[VARMEFARGE[k] for k in kilder],
+                     labels=[VARMEKILDER[k] for k in kilder], edgecolor="white", linewidth=0.3)
+    levert = sum(dogn[f"varme_{k}_MW"] for k in kilder) if kilder else 0 * dogn["fjernvarmebehov_MW"]
+    if res["varme_mangel_MW"].max() > 0.01:
+        ax.fill_between(dogn.index, levert, levert + dogn["varme_mangel_MW"], color=ROED, alpha=0.35,
+                        hatch="///", edgecolor=ROED, linewidth=0, label="Mangel på fjernvarme")
+    ax.plot(dogn.index, dogn["fjernvarmebehov_MW"], color=SVART, linewidth=1.6, linestyle="--",
+            label="Fjernvarmebehov")
+    ax.set_ylim(0, dogn["fjernvarmebehov_MW"].max() * 1.35)
+    _stil(ax, "Fjernvarme: hvem leverer varmen? (døgnsnitt)", "MW varme")
+    ax.legend(frameon=False, loc="upper center", ncol=3, fontsize=8.5)
+    ax_el.fill_between(dogn.index, dogn["el_fjernvarme_MW"], color=BLAA, alpha=0.8, linewidth=0)
+    if dogn["el_fjernvarme_MW"].max() > 0.01:
+        ax_el.set_ylim(bottom=0)
+    else:
+        ax_el.set_ylim(0, 1)
+        ax_el.text(0.5, 0.5, "Ingen strøm brukt til fjernvarme", transform=ax_el.transAxes, ha="center",
+                   va="center", color=MOERKGRAA, fontsize=10)
+    _stil(ax_el, "", "MW strøm")
+    ax_el.set_title("Strøm til varmepumper og elkjel", loc="left", fontsize=10)
+    _maanedsakse(ax_el)
+    fig.tight_layout()
+    return fig
+
+
+SPILLVARMEFARGE = {"kjernekraft": FIOLETT, "kullkraft": MOERKGRAA, "gasskraft": ORANSJE,
+                   "gassturbin": "#f4a07c", "avfall": SYSTEMFARGE["avfall"], "datasenter": BLAA}
+
+
+def spillvarme_system(res):
+    """Spillvarme per måned og kilde, sammenlignet med fjernvarmebehovet."""
+    from energia.kraftsystem import SPILLVARMEKILDER
+    kilder = [k for k in SPILLVARMEKILDER if f"spillvarme_{k}_MW" in res]
+    if not kilder:
+        return tom_figur("Ingen spillvarme: ingen varmekraftverk, avfallsforbrenning eller datasenter.")
+    m = res.groupby(res.index.month)
+    fig, ax = plt.subplots(figsize=(9, 4.6))
+    bunn = np.zeros(12)
+    for k in kilder:
+        v = m[f"spillvarme_{k}_MW"].sum().values / 1000
+        ax.bar(range(12), v, bottom=bunn, color=SPILLVARMEFARGE[k], label=SPILLVARMEKILDER[k], width=0.7,
+               edgecolor="white", linewidth=0.8)
+        bunn += v
+    behov = m["fjernvarmebehov_MW"].sum().values / 1000
+    ax.plot(range(12), behov, color=SVART, marker="o", linewidth=2, markersize=5, linestyle="--",
+            label="Fjernvarmebehov")
+    ax.set_xticks(range(12), MAANEDER)
+    ax.set_ylim(0, max(bunn.max(), behov.max(), 0.1) * 1.3)
+    total = res["spillvarme_totalt_MW"].sum() / 1000
+    fjv = res["fjernvarmebehov_MW"].sum() / 1000
+    tittel = f"Spillvarme som går tapt: {total:,.0f} GWh (fjernvarmebehov: {fjv:,.0f} GWh)".replace(",", " ")
+    _stil(ax, tittel, "GWh")
+    ax.legend(frameon=False, loc="upper center", ncol=4, fontsize=8.5)
+    fig.tight_layout()
+    return fig
