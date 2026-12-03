@@ -1,0 +1,44 @@
+# Bygger nettappene (apper/) til statiske filer og legger dem ut på GitHub Pages.
+# Bare den ferdigbygde mappen bygg/ publiseres på Pages; resten av repoet ligger på GitHub.
+# Krever at Pages er slått på med «Source: GitHub Actions» (Settings → Pages).
+name: Nettapper til GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["apper/**", "energia/**", "scenario/**", "data/**", "LICENSE", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  bygg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Samme versjoner som er testet lokalt
+      - run: pip install shiny==1.9.0 shinylive==0.8.13 numpy pandas matplotlib pyyaml
+      - run: python apper/bygg.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: bygg
+
+  publiser:
+    needs: bygg
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}apper/okt1/
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

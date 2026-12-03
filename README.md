@@ -9,7 +9,10 @@ og nedlasting av data som CSV-fil.
 
 > Under utvikling.
 
-**Prøv uten installasjon:**
+**Nettapp for økt 1 (forbruk):** <https://aroyne.github.io/KraftsystemSimulator/apper/okt1/>
+(kjører Python i nettleseren; første oppstart tar litt tid)
+
+**Notebookene uten installasjon:**
 [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aroyne/KraftsystemSimulator/main?urlpath=lab/tree/notebooks/1_forbruk.ipynb)
 (oppstarten tar 1–2 minutter; endringer lagres ikke)
 
@@ -24,6 +27,7 @@ og nedlasting av data som CSV-fil.
 | `scenario/` | Forutsetningene for Energia (lesbare YAML-filer) |
 | `data/` | Værdata fra Meteorologisk institutt |
 | `verktoy/` | Hjelpeskript, bl.a. nedlasting av værdata |
+| `apper/` | Nettapper (Shiny for Python) som kjører i nettleseren via Shinylive |
 
 ## Kom i gang (lokalt)
 
@@ -32,6 +36,15 @@ conda env create -f environment.yml
 conda activate energia
 jupyter lab
 ```
+
+## Nettappene
+
+```bash
+python apper/bygg.py --vis    # bygger til bygg/ og åpner en lokal webserver
+```
+
+Ved hver push til `main` bygges appene og legges ut på GitHub Pages
+(`.github/workflows/pages.yml`). Bare de ferdigbygde filene publiseres der.
 
 ## Værdata
 
@@ -44,7 +57,7 @@ Kjør deretter `python verktoy/hent_vaerdata.py`. Se [data/KILDER.md](data/KILDE
 
 ## Lisens
 
-- **Kode** (`energia/`, `verktoy/`): [MIT](LICENSE)
+- **Kode** (`energia/`, `apper/`, `verktoy/`): [MIT](LICENSE)
 - **Tekst, notebooks og scenariobeskrivelser** (`notebooks/`, `scenario/`, beskrivelsen av Energia):
   [Creative Commons Navngivelse 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/deed.no)
 - **Værdata** (`data/`): © Meteorologisk institutt, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)

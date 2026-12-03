@@ -17,3 +17,6 @@ utdata/
 # macOS / editor
 .DS_Store
 .vscode/
+
+# Ferdigbygde nettapper (python apper/bygg.py)
+bygg/

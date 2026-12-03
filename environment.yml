@@ -13,3 +13,5 @@ dependencies:
   - pyyaml
   - requests      # kun for nedlasting av værdata fra MET Frost
   - jupyterlab
+  - shiny         # nettappene i apper/
+  - shinylive     # bygger nettappene til statiske filer (python apper/bygg.py)
