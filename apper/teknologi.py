@@ -212,7 +212,7 @@ class Teknologi(Sektor):
 INTRO = (
     "<p>Her sammenlignes kostnaden per kWh for teknologiene. Endre renten, prisene, "
     "investeringskostnadene og driftstimene med spakene, og trykk <b>Oppdater sammenligning</b>. "
-    "<b>Tilbakestill</b> setter spakene tilbake til utgangspunktet.</p>"
+    "<b>Tilbakestill</b> setter spakene tilbake til basisverdiene.</p>"
     "<p class='text-muted'>Utgangspunktet er det du har valgt i teknologifanene (størrelse, vind, "
     "helning osv.). Værstyrt kraft regnes med produksjonen i et gjennomsnittlig værår; "
     "regulerbar kraft med antatt antall driftstimer.</p>"
@@ -288,7 +288,8 @@ class Kostnader(Sektor):
         if self._har_brensel("gass"):
             okonomi.append(("gasspris", "Gasspris (NOK/kWh brensel)", 0, 2, 0.01))
         if self._har_brensel("kull"):
-            okonomi.append(("kullpris", "Kullpris (NOK/kWh brensel)", 0, 1, 0.01))
+            # Samme skala som i kullkraftfanen, siden verdien er felles
+            okonomi.append(("kullpris", "Kullpris (NOK/kWh brensel)", 0, 2, 0.01))
         if "kjernekraft" in self.teknologier:
             okonomi.append(("uran", "Uranbrensel og drift (NOK/kWh)", 0, 0.5, 0.01))
         grupper = [("Økonomi", okonomi)]
@@ -392,7 +393,7 @@ def kostnad_server(input, output, session, sek: Kostnader, aktiv):
         return {id: input[id]() for id in ider()}
 
     def synkroniser():
-        """Spakene settes til utgangspunktet (teknologifanene/basis). Gir verdiene direkte,
+        """Spakene settes til verdiene fra teknologifanene. Gir verdiene direkte,
         siden spakene i nettleseren først oppdateres etter at denne runden er ferdig."""
         v = sek.verdier_fra(sek.hent_prod())
         for id in ider():
@@ -426,7 +427,12 @@ def kostnad_server(input, output, session, sek: Kostnader, aktiv):
     @reactive.effect
     @reactive.event(input.tilbake)
     def _tilbakestill():
-        regn(synkroniser())
+        # Tilbake til basis. Priser og driftstimer som er felles med teknologifanene
+        # (økt 4a), flyttes der også.
+        v = sek.verdier_fra(sek.prod_basis)
+        for id in ider():
+            ui.update_slider(id, value=v[id])
+        regn(v)
 
     @render.ui
     def figur1():

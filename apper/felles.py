@@ -31,6 +31,7 @@ OKTER = {
     "okt1": "Økt 1: forbruk",
     "okt2": "Økt 2: varme og transport",
     "okt3": "Økt 3: fornybar kraft",
+    "okt4a": "Økt 4a: kjernekraft og fossil kraft",
 }
 
 
@@ -210,11 +211,15 @@ def forklaring_ui(sek):
 
 def svg_bilde(fig, alt=""):
     """Figuren som SVG i sin egen størrelse (som i notebookene), skalert av nettleseren.
-    SVG i stedet for PNG: da tegner nettleseren selv tekst og linjer.
+    SVG i stedet for PNG: da tegner nettleseren selv linjene.
     (Safari mistet tekst og linjer når matplotlib tegnet PNG i nettleseren.)"""
     buffer = io.BytesIO()
-    # Tekst som tekst (ikke som kurver); faste ID-er og uten tidsstempel, så samme figur gir samme fil
-    with plt.rc_context({"svg.fonttype": "none", "svg.hashsalt": "energia"}):
+    # Teksten tegnes som konturer («path»), ikke som tekst: da ser figuren lik ut overalt.
+    # Som tekst ble den tegnet med nettleserens skrift og størrelse, og kunne bli bredere enn
+    # matplotlib regnet med (f.eks. med minste skriftstørrelse i nettleseren), slik at tallene
+    # og tittelen på y-aksen ble kuttet til venstre.
+    # Faste ID-er og uten tidsstempel, så samme figur gir samme fil.
+    with plt.rc_context({"svg.fonttype": "path", "svg.hashsalt": "energia"}):
         fig.savefig(buffer, format="svg", metadata={"Date": None})
     plt.close(fig)
     b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
@@ -441,6 +446,37 @@ def _andre_okter(denne):
           if mappe != denne],
         align="right",
     )
+
+
+def koble_skyvere(grupper, inputs):
+    """Skyveknapper i ulike faner som skal ha samme verdi (f.eks. gassprisen).
+    grupper: liste med grupper [(fane, id), ...]. Endres én, flyttes de andre etter.
+
+    Når en skyveknapp flyttes av koden, sender nettleseren verdien tilbake. Den meldingen
+    skal ikke sendes videre: ellers kan en gammel verdi sprette tilbake mens noen drar.
+    """
+    for gruppe in grupper:
+        venter = {}   # (fane, id) → verdien den er satt til av koden
+        for fane, id in gruppe:
+            _koble_en(fane, id, gruppe, inputs, venter)
+
+
+def _koble_en(fane, id, gruppe, inputs, venter):
+    @reactive.effect
+    @reactive.event(inputs[fane][id], ignore_init=True)
+    def _flytt_de_andre():
+        v = inputs[fane][id]()
+        if (fane, id) in venter:
+            if venter.pop((fane, id)) == v:
+                return        # bare svaret på at koden flyttet den
+        for fane2, id2 in gruppe:
+            if (fane2, id2) == (fane, id):
+                continue
+            with reactive.isolate():
+                naa = inputs[fane2][id2]()
+            if naa != v:
+                venter[(fane2, id2)] = v
+                ui.update_slider(f"{fane2}-{id2}", value=v)
 
 
 def lag_app(okt, tittel, sektorer, koble=None):

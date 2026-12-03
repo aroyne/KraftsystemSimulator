@@ -12,7 +12,8 @@ og nedlasting av data som CSV-fil.
 **Nettapper** (kjører Python i nettleseren; første oppstart tar litt tid):
 [økt 1: forbruk](https://aroyne.github.io/KraftsystemSimulator/apper/okt1/) ·
 [økt 2: varme og transport](https://aroyne.github.io/KraftsystemSimulator/apper/okt2/) ·
-[økt 3: fornybar kraft](https://aroyne.github.io/KraftsystemSimulator/apper/okt3/)
+[økt 3: fornybar kraft](https://aroyne.github.io/KraftsystemSimulator/apper/okt3/) ·
+[økt 4a: kjernekraft og fossil kraft](https://aroyne.github.io/KraftsystemSimulator/apper/okt4a/)
 
 **Notebookene uten installasjon:**
 [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aroyne/KraftsystemSimulator/main?urlpath=lab/tree/notebooks/1_forbruk.ipynb)
