@@ -30,6 +30,7 @@ STANDARDAAR = "2018" if "2018" in AAR else AAR[0]
 OKTER = {
     "okt1": "Økt 1: forbruk",
     "okt2": "Økt 2: varme og transport",
+    "okt3": "Økt 3: fornybar kraft",
 }
 
 
@@ -101,6 +102,13 @@ class Sektor:
     def filnavn(self, input):
         raise NotImplementedError
 
+    # Faner med en annen oppbygning (f.eks. kostnadssammenligningen) overstyrer disse to
+    def lag_ui(self, id):
+        return panel_ui(id, self)
+
+    def lag_server(self, id, aktiv):
+        return panel_server(id, self, aktiv)
+
 
 # ===========================================================================
 # «Slik regner modellen»: teksten hentes fra notebookene
@@ -108,7 +116,7 @@ class Sektor:
 
 # Delavsnitt som tas med (dokumentasjon). «Ting å utforske» og «Til diskusjon» hører til
 # det pedagogiske opplegget og ligger på semestersiden.
-_MED = ("Slik regner modellen", "Kolonnene i CSV-fil")
+_MED = ("Slik regner modellen", "Kolonnene i CSV-fil", "Mer om")
 
 
 def _notebookmappe():
@@ -121,6 +129,7 @@ def _notebookmappe():
 
 def forklaringer(notebook, seksjon):
     """Delavsnittene om modellen under «## seksjon» i notebooken: liste med (tittel, markdown).
+    Er «## seksjon» selv et slikt avsnitt (f.eks. «## Slik regner modellen»), tas hele med.
 
     Et delavsnitt går til neste overskrift på samme eller høyere nivå. Ligger det under en
     annen overskrift (f.eks. «### Avfallsforbrenning» → «#### Slik regner modellen»), får
@@ -139,9 +148,14 @@ def forklaringer(notebook, seksjon):
             if aktiv is not None and niva <= aktiv[0]:
                 ut.append((aktiv[1], "\n".join(aktiv[2]).strip()))
                 aktiv = None
+            if aktiv is not None:              # underoverskrift i et avsnitt som tas med
+                aktiv[2].append(linje)
+                continue
             if niva <= 2:
                 i_seksjon = niva == 2 and tittel == seksjon
                 stabel = {}
+                if i_seksjon and tittel.startswith(_MED):   # hele «## Slik regner modellen» o.l.
+                    aktiv = (2, tittel, [])
                 continue
             stabel = {n: t for n, t in stabel.items() if n < niva}
             stabel[niva] = tittel
@@ -192,6 +206,20 @@ def forklaring_ui(sek):
 # ===========================================================================
 # Modul: ett panel (felles for alle sektorene)
 # ===========================================================================
+
+
+def svg_bilde(fig, alt=""):
+    """Figuren som SVG i sin egen størrelse (som i notebookene), skalert av nettleseren.
+    SVG i stedet for PNG: da tegner nettleseren selv tekst og linjer.
+    (Safari mistet tekst og linjer når matplotlib tegnet PNG i nettleseren.)"""
+    buffer = io.BytesIO()
+    # Tekst som tekst (ikke som kurver); faste ID-er og uten tidsstempel, så samme figur gir samme fil
+    with plt.rc_context({"svg.fonttype": "none", "svg.hashsalt": "energia"}):
+        fig.savefig(buffer, format="svg", metadata={"Date": None})
+    plt.close(fig)
+    b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return ui.img(src=f"data:image/svg+xml;base64,{b64}", alt=alt,
+                  style="width:100%;height:auto;max-width:900px")
 
 
 def _sidepanel_innhold(sek):
@@ -315,20 +343,10 @@ def panel_server(input, output, session, sek: Sektor, aktiv):
 
     @render.ui
     def figur():
-        # Figuren lages som SVG i sin egen størrelse (som i notebookene) og skaleres av
-        # nettleseren. SVG i stedet for PNG: da tegner nettleseren selv tekst og linjer.
-        # (Safari mistet tekst og linjer når matplotlib tegnet PNG i nettleseren.)
         res = resultat()
         if res is None:
             return None
-        fig = sek.plott(kjort_aar())[input.fane()](res, forrige())
-        buffer = io.BytesIO()
-        with plt.rc_context({"svg.fonttype": "none"}):   # tekst som tekst, ikke som kurver
-            fig.savefig(buffer, format="svg")
-        plt.close(fig)
-        b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
-        return ui.img(src=f"data:image/svg+xml;base64,{b64}", alt=input.fane(),
-                      style="width:100%;height:auto;max-width:900px")
+        return svg_bilde(sek.plott(kjort_aar())[input.fane()](res, forrige()), input.fane())
 
     @render.ui
     def om_nedlasting():
@@ -429,7 +447,7 @@ def lag_app(okt, tittel, sektorer, koble=None):
     """sektorer: {nøkkel: (fanenavn, Sektor)}.
     koble(inputs): kalles med {nøkkel: input} når serveren starter (f.eks. for samlet forbruk)."""
     app_ui = ui.page_navbar(
-        *[ui.nav_panel(navn, panel_ui(nokkel, sek), value=nokkel)
+        *[ui.nav_panel(navn, sek.lag_ui(nokkel), value=nokkel)
           for nokkel, (navn, sek) in sektorer.items()],
         ui.nav_spacer(),
         _andre_okter(okt),
@@ -448,7 +466,7 @@ def lag_app(okt, tittel, sektorer, koble=None):
                 return input.sektor() == nokkel
             return aktiv
 
-        inputs = {nokkel: panel_server(nokkel, sek, er_valgt(nokkel))
+        inputs = {nokkel: sek.lag_server(nokkel, er_valgt(nokkel))
                   for nokkel, (_, sek) in sektorer.items()}
         if koble is not None:
             koble(inputs)

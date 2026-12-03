@@ -4,7 +4,7 @@
     python apper/bygg.py --vis        # og starter en lokal webserver for å teste
 
 Resultatet i bygg/ kan legges rett ut på GitHub Pages: det trengs ingen server.
-For hver app kopieres app.py sammen med felles.py, modellen (energia/), værdataene (data/),
+For hver app kopieres app.py sammen med de felles modulene i apper/, modellen (energia/), værdataene (data/),
 scenarioet (scenario/) og notebooken for økten (teksten «Slik regner modellen» hentes derfra)
 inn i en midlertidig mappe, som Shinylive pakker.
 """
@@ -31,7 +31,10 @@ def pakk_app(navn, tmp):
         shutil.rmtree(mappe)
     mappe.mkdir(parents=True)
     shutil.copy(ROT / "apper" / navn / "app.py", mappe / "app.py")
-    shutil.copy(ROT / "apper" / "felles.py", mappe / "felles.py")
+    # Felles moduler for appene (felles.py, teknologi.py, …)
+    for fil in (ROT / "apper").glob("*.py"):
+        if fil.name != "bygg.py":
+            shutil.copy(fil, mappe / fil.name)
     # Bare notebooken appen henter tekst fra (NOTEBOOK = "..." i app.py)
     notebook = re.search(r'^NOTEBOOK = "(.+?)"', (mappe / "app.py").read_text(encoding="utf-8"), re.M)
     (mappe / "notebooks").mkdir()
