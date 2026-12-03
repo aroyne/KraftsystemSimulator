@@ -77,6 +77,7 @@ OKTER = {
     "okt2": "Økt 2: varme og transport",
     "okt3": "Økt 3: fornybar kraft",
     "okt4a": "Økt 4a: kjernekraft og fossil kraft",
+    "okt4b": "Økt 4b: kraftsystem og kraftmarked",
 }
 
 
@@ -115,7 +116,16 @@ class Sektor:
         return {}
 
     def server(self, input):
-        """Ekstra reaktiv logikk i panelet, f.eks. standardverdier når en type velges."""
+        """Ekstra reaktiv logikk i panelet, f.eks. standardverdier når en type velges.
+        self.tilstand har da resultat, forrige og kjort_aar (reaktive verdier)."""
+
+    def over_plott(self):
+        """Ekstra kontroller rett over plottet (f.eks. valg av uke)."""
+        return None
+
+    def under_panel(self):
+        """Ekstra innhold under plottet og nøkkeltallene (f.eks. test av alle værårene)."""
+        return None
 
     def tilbakestill(self, input):
         raise NotImplementedError
@@ -284,6 +294,17 @@ def _sidepanel_innhold(sek):
     return ut
 
 
+def vis_summer(sek, input, output):
+    """Summen av prosentandelene under skyveknappene (f.eks. boligtyper)."""
+    for oid, verdier in sek.summer().items():
+        def lag(verdier=verdier):
+            @render.ui
+            def _sum():
+                return sumtekst(verdier(input))
+            return _sum
+        output(id=oid)(lag())
+
+
 @module.ui
 def panel_ui(sek: Sektor):
     plottfaner = list(sek.plott(int(STANDARDAAR)))
@@ -304,11 +325,12 @@ def panel_ui(sek: Sektor):
         ),
         ui.navset_underline(*[ui.nav_panel(navn, value=navn) for navn in plottfaner], id="fane"),
         ui.layout_columns(
-            ui.output_ui("figur", class_="figur"),
+            ui.div(sek.over_plott(), ui.output_ui("figur", class_="figur")),
             ui.div(ui.output_ui("tabell"), class_="nokkeltall"),
             col_widths={"sm": (12, 12), "xl": (7, 5)},
         ),
         ui.output_ui("vaerinfo"),
+        sek.under_panel(),
         forklaring_ui(sek),
     )
 
@@ -321,14 +343,8 @@ def panel_server(input, output, session, sek: Sektor, aktiv):
     kjort_aar = reactive.value(int(STANDARDAAR))
     sist_klikk = {"n": 0}
 
-    for oid, verdier in sek.summer().items():
-        def lag(verdier=verdier):
-            @render.ui
-            def _sum():
-                return sumtekst(verdier(input))
-            return _sum
-        output(id=oid)(lag())
-
+    vis_summer(sek, input, output)
+    sek.tilstand = {"resultat": resultat, "forrige": forrige, "kjort_aar": kjort_aar}
     sek.server(input)
 
     @reactive.effect
@@ -453,6 +469,10 @@ details.forklaring table { border-collapse: collapse; margin: 0.5rem 0 1rem 0; f
 details.forklaring th, details.forklaring td { border-bottom: 1px solid #dee2e6; padding: 3px 10px 3px 0;
   text-align: left; vertical-align: top; }
 details.forklaring .katex-display { overflow-x: auto; overflow-y: hidden; }
+/* Tabellen fra «Test alle ti værår» (økt 4b) */
+table.testtabell { border-collapse: collapse; font-size: 13px; }
+table.testtabell th { vertical-align: bottom; border-bottom: 1px solid #ccc; }
+table.testtabell td, table.testtabell th { padding: 2px 8px; }
 """
 
 # Formlene tegnes med KaTeX (hentes fra nettet første gang siden åpnes).

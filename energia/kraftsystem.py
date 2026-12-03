@@ -80,6 +80,17 @@ TERMISKE = ["kullkraft", "gasskraft", "gassturbin"]
 # ===========================================================================
 
 
+class Kurver(list):
+    """Tilbudskurvene for alle timene (til merit order-plottet).
+
+    Ligger i res.attrs, og pandas kopierer attrs fullstendig ved nesten hver operasjon på
+    tabellen. Med 8760 kurver gjorde det plottene flere sekunder trege. Kurvene endres
+    aldri, så de trenger ikke kopieres."""
+
+    def __deepcopy__(self, memo):
+        return self
+
+
 def standardvalg(scen):
     """Utgangspunktet: ingen kraftverk og ingen lagring."""
     ks = scen["kraftsystem"]
@@ -833,7 +844,7 @@ def simuler(scen, fp, valg, vaer, kurver=False):
 
     res.attrs.update(
         oversikt=oversikt, pristak=tak, lading=lading, valg=copy.deepcopy(valg),
-        sol_tak_MWp=fb.attrs["sol_tak_MWp"], kurver=m["kurver"],
+        sol_tak_MWp=fb.attrs["sol_tak_MWp"], kurver=Kurver(m["kurver"]) if m["kurver"] is not None else None,
         magasin_GWh=vannk["M_maks"] / 1000 if vannk else 0.0,
         lager={lg.navn: {"E_maks_MWh": lg.E_maks, "underskudd_MWh": lg.underskudd,
                          "lade_maks_MW": float(lg.lade_MW.max()), "utlade_maks_MW": float(lg.utlade_MW.max())}
@@ -941,17 +952,26 @@ def test_alle_aar(scen, fp, valg, fremdrift=None):
     for aar in klima.tilgjengelige_aar():
         if fremdrift:
             fremdrift(aar)
-        r = simuler(scen, fp, valg, klima.hent_vaeraar(aar))
-        rader.append({
-            "aar": aar,
-            "timer_mangel": int((r["mangel_MW"] > 0.01).sum()),
-            "timer_varmemangel": int((r["varme_mangel_MW"] > 0.01).sum()),
-            "ikke_levert_GWh": r["mangel_MW"].sum() / 1000,
-            "storste_underskudd_MW": r["mangel_MW"].max(),
-            "laveste_magasin": 100 * r["magasin_fyllingsgrad"].min() if "magasin_fyllingsgrad" in r else np.nan,
-            "snittpris": r["pris_NOK_per_kWh"].mean(),
-            "tapt_GWh": r["overskudd_tapt_MW"].sum() / 1000,
-            "co2_tonn": sum(v["co2_tonn"] for v in r.attrs["oversikt"].values()),
-            "kostnad_MNOK": sum(v["aarskostnad_MNOK"] for v in r.attrs["oversikt"].values()),
-        })
+        rader.append(test_ett_aar(scen, fp, valg, aar))
+    return tabell_alle_aar(rader)
+
+
+def tabell_alle_aar(rader):
     return pd.DataFrame(rader).set_index("aar")
+
+
+def test_ett_aar(scen, fp, valg, aar):
+    """Én rad i test_alle_aar (egen funksjon, så nettappen kan vise fremdriften)."""
+    r = simuler(scen, fp, valg, klima.hent_vaeraar(aar))
+    return {
+        "aar": aar,
+        "timer_mangel": int((r["mangel_MW"] > 0.01).sum()),
+        "timer_varmemangel": int((r["varme_mangel_MW"] > 0.01).sum()),
+        "ikke_levert_GWh": r["mangel_MW"].sum() / 1000,
+        "storste_underskudd_MW": r["mangel_MW"].max(),
+        "laveste_magasin": 100 * r["magasin_fyllingsgrad"].min() if "magasin_fyllingsgrad" in r else np.nan,
+        "snittpris": r["pris_NOK_per_kWh"].mean(),
+        "tapt_GWh": r["overskudd_tapt_MW"].sum() / 1000,
+        "co2_tonn": sum(v["co2_tonn"] for v in r.attrs["oversikt"].values()),
+        "kostnad_MNOK": sum(v["aarskostnad_MNOK"] for v in r.attrs["oversikt"].values()),
+    }

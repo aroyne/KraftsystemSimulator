@@ -21,23 +21,18 @@ import numpy as np
 import pandas as pd
 from shiny import reactive, ui
 
-from energia import klima, plott, scenario, varmekraft, varmepumpe
-from energia.sektorer import husholdninger, tjenesteyting, transport
+from energia import plott, scenario, varmekraft, varmepumpe
+from energia.sektorer import husholdninger, tjenesteyting
 from energia.visning import endringer, tall
 from felles import Sektor, lag_app, skyv
+from forbruk import Transport
 
 NOTEBOOK = "2_varme_og_transport.ipynb"
 SCEN = scenario.last_scenario()
 SOL_TAK = SCEN["produksjon"]["sol_tak"]
 
-# Basisløsningen for et værår, til sammenligning (regnes ut én gang per år)
-_HUSHOLDNINGER, _FJERNVARMEBEHOV = {}, {}
-
-
-def _husholdninger_basis(aar):
-    if aar not in _HUSHOLDNINGER:
-        _HUSHOLDNINGER[aar] = husholdninger.beregn(SCEN["husholdninger"], klima.hent_vaeraar(aar))
-    return _HUSHOLDNINGER[aar]
+# Fjernvarmebehovet i basisløsningen for et værår (regnes ut én gang per år)
+_FJERNVARMEBEHOV = {}
 
 
 def _fjernvarmebehov(aar, vaer):
@@ -292,92 +287,6 @@ class Termisk(Sektor):
 
     def filnavn(self, input):
         return f"varmekraft_{input.type()}_{'kraftvarme' if self._kraftvarme(input) else 'kondens'}_{input.aar()}"
-
-
-# ===========================================================================
-# Transport
-# ===========================================================================
-
-
-class Transport(Sektor):
-    """Personbiler, busser og ferger. Basis: alt elektrisk."""
-
-    forklaring = [(NOTEBOOK, "Transport")]
-    basis = SCEN["transport"]
-
-    def kontroller(self):
-        p = self.basis
-        b = p["personbiler"]
-        return [
-            ("Personbiler", [
-                skyv("elbil", "Elbiler (%)", 0, 100, round(100 * b["elbil_andel"]), 5),
-                ui.input_select("lading", "Når lades bilene?", transport.LADEVALG, selected=b["lading"]),
-                skyv("biler", "Biler per innbygger", 0.1, 0.8, b["biler_per_innbygger"], 0.05),
-                skyv("km", "Km per bil per år", 4000, 25000, b["km_per_bil_aar"], 500),
-            ]),
-            ("Kollektivtransport", [
-                skyv("elbuss", "Elbusser (%)", 0, 100, round(100 * p["busser"]["elbuss_andel"]), 5),
-                skyv("elferge", "Elferger (%)", 0, 100, round(100 * p["ferger"]["elferge_andel"]), 5),
-            ]),
-        ]
-
-    def tilbakestill(self, input):
-        p = self.basis
-        b = p["personbiler"]
-        ui.update_slider("elbil", value=round(100 * b["elbil_andel"]))
-        ui.update_select("lading", selected=b["lading"])
-        ui.update_slider("biler", value=b["biler_per_innbygger"])
-        ui.update_slider("km", value=b["km_per_bil_aar"])
-        ui.update_slider("elbuss", value=round(100 * p["busser"]["elbuss_andel"]))
-        ui.update_slider("elferge", value=round(100 * p["ferger"]["elferge_andel"]))
-
-    def parametre(self, input):
-        p = copy.deepcopy(self.basis)
-        p["personbiler"].update(elbil_andel=input.elbil() / 100, lading=input.lading(),
-                                biler_per_innbygger=input.biler(), km_per_bil_aar=input.km())
-        p["busser"]["elbuss_andel"] = input.elbuss() / 100
-        p["ferger"]["elferge_andel"] = input.elferge() / 100
-        return p
-
-    def beregn(self, input, vaer):
-        return transport.beregn(self.parametre(input), vaer)
-
-    def nokkeltall(self, res, aar):
-        return transport.nokkeltall(res, _husholdninger_basis(aar))
-
-    def info(self, res, aar):
-        return f"{tall(res.attrs['biler'])} personbiler, værår {aar}"
-
-    def plott(self, aar):
-        def kaldeste(r, f):
-            h = _husholdninger_basis(aar)
-            start = plott._kaldeste_uke_start(r)
-            return plott.transport_og_husholdninger(
-                r, h, start, f"Husholdninger og lading, kaldeste uke ({start:%d.%m.}–)")
-
-        def fossil(r, f):
-            p = r.attrs["p"]
-            b, d = p["personbiler"], p["drivstoff"]
-            liter_per_km = b["fossilbil_liter_per_100km"] / 100
-            return plott.elbil_mot_fossilbil(r["elbil_kWh_per_km"].mean() * (1 + b["ladetap"]),
-                                             liter_per_km * d["kWh_per_liter"],
-                                             liter_per_km * d["co2_kg_per_liter"] * 1000)
-
-        return {
-            "Kaldeste uke": kaldeste,
-            "Per måned": lambda r, f: plott.maanedlig(r, plott.STABEL_TRANSPORT),
-            "Varighetskurve": lambda r, f: plott.varighetskurve(r, f),
-            "Elbil mot fossilbil": fossil,
-        }
-
-    def endringer(self, input):
-        return endringer(self.parametre(input), self.basis, "transport")
-
-    def beskrivelse(self):
-        return "transport"
-
-    def filnavn(self, input):
-        return f"transport_{input.aar()}"
 
 
 # ===========================================================================
