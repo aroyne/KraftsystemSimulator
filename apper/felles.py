@@ -22,6 +22,51 @@ from shiny import App, module, reactive, render, ui
 from energia import eksport, klima
 from energia.visning import metadata, tabell_html
 
+
+# ===========================================================================
+# Tekst i figurene uten FreeType
+# ===========================================================================
+# I nettleseren kjører matplotlib som WebAssembly. Safari kompilerer koden om når den er
+# brukt en stund, og da gikk det galt med FreeType (skriftkoden i matplotlib): teksten
+# forsvant fra figurene etter noen bytter mellom plottfanene, eller fikk for lite plass,
+# så y-aksen ble kuttet. (Jf. WebKit-feil 210105, skrift i WebAssembly.)
+# Derfor brukes ikke FreeType i appene:
+#   - teksten tegnes av nettleseren (svg.fonttype = "none"), i Helvetica/Arial,
+#   - matplotlib måler teksten med bokstavbreddene for Helvetica (AFM-filer i ren tekst),
+#     slik at det blir satt av riktig plass til den.
+# Notebookene berøres ikke; de bruker FreeType som vanlig.
+
+from matplotlib import _afm, cbook
+from matplotlib.backends.backend_agg import RendererAgg
+from matplotlib.backends.backend_svg import RendererSVG
+
+
+def _les_afm(fil):
+    with cbook._get_data_path("fonts", "afm", fil).open("rb") as f:
+        return _afm.AFM(f)
+
+
+_HELVETICA = {"normal": _les_afm("phvr8a.afm"), "bold": _les_afm("phvb8a.afm")}
+# Skriftlisten matplotlib skriver i SVG-en (som «font-family: …» eller til slutt i «font: …»,
+# avhengig av versjon) byttes ut med skriften teksten er målt med.
+_FONTFAMILIE = "Helvetica, Arial, 'Liberation Sans', sans-serif"
+_FONTFAMILIE_SVG = re.compile(r"'DejaVu Sans'[^;\"]*")
+
+
+def _tekststorrelse(self, s, prop, ismath):
+    """Bredde, høyde og nedre del (descent) av teksten, med bokstavbreddene for Helvetica."""
+    vekt = prop.get_weight()
+    fet = vekt in ("bold", "heavy", "black", "extra bold", "semibold", "demibold") or \
+        (isinstance(vekt, (int, float)) and vekt >= 600)
+    font = _HELVETICA["bold" if fet else "normal"]
+    _, _, w, h, d = font.get_str_bbox_and_descent(s)
+    skala = self.points_to_pixels(prop.get_size_in_points()) / 1000
+    return w * skala, h * skala, d * skala
+
+
+RendererAgg.get_text_width_height_descent = _tekststorrelse   # brukes av tight_layout()
+RendererSVG.get_text_width_height_descent = _tekststorrelse   # brukes når SVG-en lages
+
 REPO = "https://github.com/aroyne/KraftsystemSimulator"
 AAR = [str(a) for a in klima.tilgjengelige_aar()]
 STANDARDAAR = "2018" if "2018" in AAR else AAR[0]
@@ -211,18 +256,16 @@ def forklaring_ui(sek):
 
 def svg_bilde(fig, alt=""):
     """Figuren som SVG i sin egen størrelse (som i notebookene), skalert av nettleseren.
-    SVG i stedet for PNG: da tegner nettleseren selv linjene.
-    (Safari mistet tekst og linjer når matplotlib tegnet PNG i nettleseren.)"""
+    SVG i stedet for PNG: da tegner nettleseren selv tekst og linjer, og matplotlibs
+    tegnekode i WebAssembly brukes ikke. (Safari mistet tekst og linjer med PNG.)"""
     buffer = io.BytesIO()
-    # Teksten tegnes som konturer («path»), ikke som tekst: da ser figuren lik ut overalt.
-    # Som tekst ble den tegnet med nettleserens skrift og størrelse, og kunne bli bredere enn
-    # matplotlib regnet med (f.eks. med minste skriftstørrelse i nettleseren), slik at tallene
-    # og tittelen på y-aksen ble kuttet til venstre.
+    # Teksten tegnes av nettleseren i Helvetica/Arial, som den er målt med (se øverst).
     # Faste ID-er og uten tidsstempel, så samme figur gir samme fil.
-    with plt.rc_context({"svg.fonttype": "path", "svg.hashsalt": "energia"}):
+    with plt.rc_context({"svg.fonttype": "none", "svg.hashsalt": "energia"}):
         fig.savefig(buffer, format="svg", metadata={"Date": None})
     plt.close(fig)
-    b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
+    svg = _FONTFAMILIE_SVG.sub(_FONTFAMILIE, buffer.getvalue().decode("utf-8"))
+    b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     return ui.img(src=f"data:image/svg+xml;base64,{b64}", alt=alt,
                   style="width:100%;height:auto;max-width:900px")
 
