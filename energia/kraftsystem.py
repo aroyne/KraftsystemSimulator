@@ -257,6 +257,7 @@ class Lager:
     nivaa: list = field(default_factory=list)
     mangel_t: list = field(default_factory=list)  # det lageret ikke kunne levere, time for time
     underskudd: float = 0.0  # MWh lageret ikke fikk (biler uten nok strøm)
+    mangler_strom: bool = False  # biler og ammoniakk: det de ikke fikk, regnes som mangel på kraft
 
     def verdi(self, p_ref):
         """Hva lagret energi er verdt nå: forventet pris, litt mer når lageret er nesten tomt."""
@@ -296,7 +297,7 @@ def _lag_lagre(scen, fb, valg, lading):
         lagre.append(Lager("bilbatterier", b["hoyeste_ladenivaa"] * C, lav * C,
                            (lav + b["hoyeste_ladenivaa"]) / 2 * C, lade, andel * lade,
                            1 / (1 + fb.attrs["ladetap"]), 1 - b["utladingstap"], kjoring,
-                           b["slitasje_NOK_per_kWh"] if andel > 0 else 0.0, C))
+                           b["slitasje_NOK_per_kWh"] if andel > 0 else 0.0, C, mangler_strom=True))
         fast_i_prognose += fb["el_personbiler_MW"].values
 
     # Ammoniakk: elektrolysøren kan gå raskere enn snittet og lagre hydrogen
@@ -304,7 +305,7 @@ def _lag_lagre(scen, fb, valg, lading):
     if snitt > 0 and (valg["ammoniakk_fleks"] > 1 or valg["hydrogenlager_dogn"] > 0):
         M = valg["hydrogenlager_dogn"] * 24 * snitt
         lagre.append(Lager("ammoniakk", M, 0.0, 0.5 * M, np.full(n, valg["ammoniakk_fleks"] * snitt),
-                           np.zeros(n), 1.0, 1.0, np.full(n, snitt)))
+                           np.zeros(n), 1.0, 1.0, np.full(n, snitt), mangler_strom=True))
         fast_i_prognose += snitt
     return lagre, fast_i_prognose
 
@@ -464,6 +465,7 @@ def _klarer(tilbud, bud):
 def _kjor(n, fast_last, vaerstyrt, kjerne, vannk, termiske, lagre, tak, p_ref, kurver=False, tvunget=None):
     """Kjører markedet time for time. Returnerer en ordbok med tidsserier."""
     ut = {k: np.zeros(n) for k in ["pris", "mangel", "tapt", "flomtap", "vannverdi", "magasin"]}
+    lager_mangel = {lg.navn: np.zeros(n) for lg in lagre if lg.mangler_strom}
     prod = {}
     tapt = {}  # overskudd som går tapt, per kilde
     lading = {lg.navn: np.zeros(n) for lg in lagre}
@@ -504,7 +506,9 @@ def _kjor(n, fast_last, vaerstyrt, kjerne, vannk, termiske, lagre, tak, p_ref, k
         fast = fast_last[t]
         bud = []
         tvungen = {}
+        underskudd_for = {}
         for lg in lagre:
+            underskudd_for[lg.navn] = max(lg.E_lav - lg.E, 0.0)
             if lg.forbruk is not None:
                 lg.E -= lg.forbruk[t]
             v = lg.verdi(p_ref[t])
@@ -540,10 +544,12 @@ def _kjor(n, fast_last, vaerstyrt, kjerne, vannk, termiske, lagre, tak, p_ref, k
         kjopt_per = {}
         for (_, _, navn), q in zip(bud, kjopt):
             kjopt_per[navn] = kjopt_per.get(navn, 0.0) + q
-        mangel = fast - kjopt_per["fast"]
-        mangel = mangel if mangel > 1e-6 else 0.0
-        ut["mangel"][t] = mangel
-        if mangel > 1e-6:
+        udekket = fast - kjopt_per["fast"]  # fast forbruk og tvungen lading som ikke fikk strøm
+        andel_dekket = kjopt_per["fast"] / fast if fast > 0 else 1.0
+        # Mangel: det faste forbruket som ikke ble dekket. Lagrene (biler, ammoniakk) legges til
+        # under, med det de faktisk gikk glipp av denne timen (ikke hele ladebehovet hver time).
+        mangel = fast_last[t] * (1 - andel_dekket)
+        if udekket > 1e-6:
             ut["pris"][t] = tak
             prissetter[t] = "mangel"
         elif sist is None:
@@ -553,7 +559,6 @@ def _kjor(n, fast_last, vaerstyrt, kjerne, vannk, termiske, lagre, tak, p_ref, k
             prissetter[t] = tilbud[sist][3]
 
         # Oppdater lagrene
-        andel_dekket = kjopt_per["fast"] / fast if fast > 0 else 1.0
         for lg in lagre:
             inn = kjopt_per.get(lg.navn, 0.0) + tvungen[lg.navn] * andel_dekket
             lading[lg.navn][t] = inn
@@ -565,6 +570,17 @@ def _kjor(n, fast_last, vaerstyrt, kjerne, vannk, termiske, lagre, tak, p_ref, k
                 lg.E = 0.0
             lg.mangel_t.append(mangler)
             lg.nivaa.append(lg.E)
+            if lg.mangler_strom:
+                # Det lageret gikk glipp av: hvor mye dypere under laveste nivå det kom (bare når
+                # den tvungne ladingen ikke fikk strøm), pluss det som manglet helt (tomt lager).
+                # Regnet om til strøm fra nettet.
+                tv_udekket = tvungen[lg.navn] * (1 - andel_dekket)
+                dypere = max(max(lg.E_lav - lg.E, 0.0) - underskudd_for[lg.navn], 0.0) / lg.eta_inn
+                m_lg = min(dypere, tv_udekket) + mangler / lg.eta_inn
+                lager_mangel[lg.navn][t] = m_lg
+                mangel += m_lg
+        mangel = mangel if mangel > 1e-6 else 0.0
+        ut["mangel"][t] = mangel
         if vannk:
             M -= per.get("vannkraft", 0.0)
             tap = max(M - vannk["M_maks"], 0.0)
@@ -573,7 +589,8 @@ def _kjor(n, fast_last, vaerstyrt, kjerne, vannk, termiske, lagre, tak, p_ref, k
             ut["magasin"][t] = M
         if kurver:
             alle_kurver.append([(p, MW, navn) for p, _, MW, navn in sorted(tilbud, key=lambda b: (b[0], b[1]))])
-    ut.update(prod=prod, tapt_per=tapt, lading=lading, prissetter=prissetter, kurver=alle_kurver)
+    ut.update(prod=prod, tapt_per=tapt, lading=lading, prissetter=prissetter, kurver=alle_kurver,
+              lager_mangel=lager_mangel)
     return ut
 
 
@@ -684,10 +701,15 @@ def simuler(scen, fp, valg, vaer, kurver=False):
     res["temperatur_C"] = fb["temperatur_C"]
     for k in ["el_husholdninger_MW", "el_tjenesteyting_MW", "el_industri_MW", "el_transport_MW"]:
         res[k] = fb[k]
+    # Fleksibelt forbruk: det som ble kjøpt, pluss det som manglet (så forbruket er det som trengtes,
+    # og mangelen en del av det, som for det faste forbruket)
+    lm = m["lager_mangel"]
     if "bilbatterier" in m["lading"]:
-        res["el_transport_MW"] = res["el_transport_MW"] - fb["el_personbiler_MW"] + m["lading"]["bilbatterier"]
+        res["el_transport_MW"] = (res["el_transport_MW"] - fb["el_personbiler_MW"] + m["lading"]["bilbatterier"]
+                                  + lm["bilbatterier"])
     if "ammoniakk" in m["lading"]:
-        res["el_industri_MW"] = res["el_industri_MW"] - fb.attrs["elektrolyse_MW"] + m["lading"]["ammoniakk"]
+        res["el_industri_MW"] = (res["el_industri_MW"] - fb.attrs["elektrolyse_MW"] + m["lading"]["ammoniakk"]
+                                 + lm["ammoniakk"])
     res["el_fjernvarme_MW"] = el_fjv_fast + m["lading"].get("elkjel", np.zeros(n))
     res["el_totalt_MW"] = res[["el_husholdninger_MW", "el_tjenesteyting_MW", "el_industri_MW",
                                "el_transport_MW", "el_fjernvarme_MW"]].sum(axis=1)
