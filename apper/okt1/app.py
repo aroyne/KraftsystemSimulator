@@ -4,99 +4,30 @@ Kjører lokalt med   shiny run apper/okt1/app.py
 og i nettleseren (uten server) etter   python apper/bygg.py
 
 Samme modell og plott som notebooken 1_forbruk.ipynb; bare knappene er nye.
-Hver sektor er en Shiny-modul med samme oppbygning som notebookpanelene:
-forutsetninger → «Kjør simulering» → nøkkeltall (med forrige kjøring) → plott → CSV.
+Rammeverket (panel, nøkkeltall, plott, CSV, «Slik regner modellen») ligger i apper/felles.py.
 """
 
-import base64
 import copy
-import io
 import sys
 from pathlib import Path
 
-# Lokalt ligger energia/ to mapper opp; i den ferdigbygde appen ligger den ved siden av.
+# Lokalt ligger energia/ to mapper opp og felles.py én mappe opp;
+# i den ferdigbygde appen ligger begge ved siden av app.py.
 _her = Path(__file__).resolve().parent
 if not (_her / "energia").exists():
-    sys.path.insert(0, str(_her.parent.parent))
+    sys.path[:0] = [str(_her.parent.parent), str(_her.parent)]
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import pandas as pd
-from shiny import App, module, reactive, render, ui
+from shiny import ui
 
-from energia import eksport, klima, plott, scenario
+from energia import klima, plott, scenario
 from energia.sektorer import husholdninger, industri, tjenesteyting, transport
-from energia.visning import endringer, metadata, tabell_html, tall
+from energia.visning import endringer, tall
+from felles import Sektor, lag_app, skyv as _skyv
 
+NOTEBOOK = "1_forbruk.ipynb"
 SCEN = scenario.last_scenario()
 SOL_TAK = SCEN["produksjon"]["sol_tak"]
-AAR = [str(a) for a in klima.tilgjengelige_aar()]
-STANDARDAAR = "2018" if "2018" in AAR else AAR[0]
-
-
-# ===========================================================================
-# Felles byggeklosser
-# ===========================================================================
-
-
-def _skyv(id, tekst, min, max, verdi, step=1):
-    return ui.input_slider(id, tekst, min=min, max=max, value=verdi, step=step, width="100%", sep=" ")
-
-
-def _sumtekst(verdier):
-    s = sum(verdier)
-    if s == 100:
-        return ui.span(f"Sum: {s:g} %", class_="text-muted small")
-    return ui.span(f"Sum: {s:g} % – skaleres til 100 % når du kjører", style="color:#b54708",
-                   class_="small")
-
-
-class Sektor:
-    """Det som skiller sektorene. Tilsvarer underklassene av Panel i paneler.py."""
-
-    oppdater_ved_visning = False   # Samlet forbruk regnes ut på nytt hver gang fanen åpnes
-
-    def kontroller(self):
-        """Grupper i sidepanelet (uten værår): liste med (overskrift, [UI-elementer]).
-        Overskrift None betyr at elementene vises direkte, ikke i en sammenleggbar gruppe."""
-        raise NotImplementedError
-
-    def summer(self):
-        """{output-id: funksjon(input) -> liste med prosentverdier}"""
-        return {}
-
-    def tilbakestill(self, input):
-        raise NotImplementedError
-
-    def parametre(self, input):
-        raise NotImplementedError
-
-    def gyldig(self, input):
-        return None
-
-    def beregn(self, input, vaer):
-        raise NotImplementedError
-
-    def nokkeltall(self, res, aar):
-        raise NotImplementedError
-
-    def info(self, res, aar):
-        return ""
-
-    def plott(self, aar):
-        """{fanenavn: funksjon(resultat, forrige) -> figur}"""
-        raise NotImplementedError
-
-    def endringer(self, input):
-        return []
-
-    def beskrivelse(self):
-        raise NotImplementedError
-
-    def filnavn(self, input):
-        raise NotImplementedError
-
 
 # ===========================================================================
 # Husholdninger
@@ -109,6 +40,7 @@ NAVN_OPPV_HUS = {
 
 
 class Husholdninger(Sektor):
+    forklaring = [(NOTEBOOK, "Husholdninger")]
     basis = SCEN["husholdninger"]
 
     def kontroller(self):
@@ -217,6 +149,7 @@ NAVN_OPPV_TJ = {"fjernvarme": "Fjernvarme (%)", "varmepumpe": "Varmepumpe (%)",
 
 
 class Tjenesteyting(Sektor):
+    forklaring = [(NOTEBOOK, "Tjenesteyting og turisme"), (NOTEBOOK, "Samlet forbruk", "Kolonnene")]
     basis = SCEN["tjenesteyting"]
 
     def _bygg(self):
@@ -323,6 +256,7 @@ def _husholdninger_basis_GWh(aar):
 
 
 class Industri(Sektor):
+    forklaring = [(NOTEBOOK, "Industri"), (NOTEBOOK, "Samlet forbruk", "Kolonnene")]
     basis = SCEN["industri"]
 
     def kontroller(self):
@@ -398,6 +332,7 @@ class Industri(Sektor):
 
 
 class Samlet(Sektor):
+    forklaring = [(NOTEBOOK, "Samlet forbruk")]
     """Alle sektorene lagt sammen, med innstillingene fra de andre fanene."""
 
     oppdater_ved_visning = True
@@ -493,170 +428,6 @@ class Samlet(Sektor):
 
 
 # ===========================================================================
-# Modul: ett panel (felles for alle sektorene)
-# ===========================================================================
-
-
-def _sidepanel_innhold(sek):
-    """Grupper med kontroller: sammenleggbare (én åpen om gangen) eller rett i panelet."""
-    ut, grupper, titler = [], [], []
-    for tittel, elementer in sek.kontroller():
-        if tittel is None:
-            ut += elementer
-        else:
-            grupper.append(ui.accordion_panel(tittel, *elementer, value=tittel))
-            titler.append(tittel)
-    if grupper:
-        ut.append(ui.accordion(*grupper, id="grupper", open=titler[0], multiple=False))
-    return ut
-
-
-@module.ui
-def panel_ui(sek: Sektor):
-    plottfaner = list(sek.plott(int(STANDARDAAR)))
-    return ui.layout_sidebar(
-        ui.sidebar(
-            ui.input_select("aar", "Værår", AAR, selected=STANDARDAAR),
-            *_sidepanel_innhold(sek),
-            ui.output_ui("melding"),
-            ui.input_action_button("kjor", "Kjør simulering", class_="btn-primary"),
-            ui.input_action_button("tilbake", "Tilbakestill", class_="btn-outline-secondary btn-sm"),
-            ui.div(
-                ui.download_button("csv_excel", "CSV for Excel", class_="btn-outline-primary btn-sm"),
-                ui.download_button("csv_standard", "CSV standard", class_="btn-outline-primary btn-sm"),
-                class_="d-flex gap-2 mt-2",
-            ),
-            ui.output_ui("om_nedlasting"),
-            width=320,
-        ),
-        ui.navset_underline(*[ui.nav_panel(navn, value=navn) for navn in plottfaner], id="fane"),
-        ui.layout_columns(
-            ui.output_ui("figur", class_="figur"),
-            ui.div(ui.output_ui("tabell"), class_="nokkeltall"),
-            col_widths={"sm": (12, 12), "xl": (7, 5)},
-        ),
-        ui.output_ui("vaerinfo"),
-    )
-
-
-@module.server
-def panel_server(input, output, session, sek: Sektor, aktiv):
-    resultat = reactive.value(None)
-    forrige = reactive.value(None)
-    feilmelding = reactive.value("")
-    kjort_aar = reactive.value(int(STANDARDAAR))
-    sist_klikk = {"n": 0}
-
-    for oid, verdier in sek.summer().items():
-        def lag(verdier=verdier):
-            @render.ui
-            def _sum():
-                return _sumtekst(verdier(input))
-            return _sum
-        output(id=oid)(lag())
-
-    @reactive.effect
-    @reactive.event(input.tilbake)
-    def _tilbakestill():
-        ui.update_select("aar", selected=STANDARDAAR)
-        sek.tilbakestill(input)
-
-    @reactive.effect
-    @reactive.event(input.kjor, aktiv, ignore_none=False)
-    def _kjor():
-        klikk = input.kjor()
-        trykket = klikk != sist_klikk["n"]
-        sist_klikk["n"] = klikk
-        if not aktiv():
-            return
-        with reactive.isolate():
-            if not (trykket or resultat() is None or sek.oppdater_ved_visning):
-                return
-            feil = sek.gyldig(input)
-            if feil:
-                feilmelding.set(feil)
-                return
-            feilmelding.set("")
-            aar = int(input.aar())
-            with ui.Progress() as fremdrift:
-                fremdrift.set(message="Regner …")
-                vaer = klima.hent_vaeraar(aar)
-                ny = sek.beregn(input, vaer)
-            ny.attrs["vaerrapport"] = vaer.attrs["rapport"]
-            kjort_aar.set(aar)
-            forrige.set(resultat())
-            resultat.set(ny)
-
-    @render.ui
-    def melding():
-        if feilmelding():
-            return ui.p(ui.strong(feilmelding()), style="color:#b54708", class_="small mb-0")
-
-    @render.ui
-    def vaerinfo():
-        res = resultat()
-        if res is None:
-            return None
-        linjer = res.attrs["vaerrapport"].split("\n")
-        return ui.tags.details(
-            ui.tags.summary(f"Om værdataene for {kjort_aar()}", class_="text-muted",
-                            style="cursor:pointer"),
-            ui.tags.ul(*[ui.tags.li(l) for l in linjer]),
-        )
-
-    @render.ui
-    def tabell():
-        res = resultat()
-        if res is None:
-            return ui.p("Regner ut …", class_="text-muted")
-        aar = kjort_aar()
-        fo = sek.nokkeltall(forrige(), aar) if forrige() is not None else {}
-        return ui.HTML(tabell_html(sek.nokkeltall(res, aar), fo, sek.info(res, aar)))
-
-    @render.ui
-    def figur():
-        # Figuren lages som SVG i sin egen størrelse (som i notebookene) og skaleres av
-        # nettleseren. SVG i stedet for PNG: da tegner nettleseren selv tekst og linjer.
-        # (Safari mistet tekst og linjer når matplotlib tegnet PNG i nettleseren.)
-        res = resultat()
-        if res is None:
-            return None
-        fig = sek.plott(kjort_aar())[input.fane()](res, forrige())
-        buffer = io.BytesIO()
-        with plt.rc_context({"svg.fonttype": "none"}):   # tekst som tekst, ikke som kurver
-            fig.savefig(buffer, format="svg")
-        plt.close(fig)
-        b64 = base64.b64encode(buffer.getvalue()).decode("ascii")
-        return ui.img(src=f"data:image/svg+xml;base64,{b64}", alt=input.fane(),
-                      style="width:100%;height:auto;max-width:900px")
-
-    @render.ui
-    def om_nedlasting():
-        res = resultat()
-        if res is None:
-            return None
-        return ui.p(f"Data for hver time i året ({len(res)} rader). Øverst i filen står "
-                    "forutsetningene du har brukt (linjer som begynner med #).",
-                    class_="text-muted small mt-1")
-
-    def _csv(format):
-        with reactive.isolate():
-            meta = metadata(sek.beskrivelse(), kjort_aar(), sek.endringer(input))
-            tekst = eksport.til_csv_tekst(resultat(), format, meta)
-        return (eksport.BOM + tekst).encode("utf-8")
-
-    @render.download_button(filename=lambda: f"{sek.filnavn(input)}.csv", media_type="text/csv")
-    def csv_excel():
-        yield _csv("excel")
-
-    @render.download_button(filename=lambda: f"{sek.filnavn(input)}_standard.csv", media_type="text/csv")
-    def csv_standard():
-        yield _csv("standard")
-
-    return input
-
-
-# ===========================================================================
 # Appen
 # ===========================================================================
 
@@ -667,62 +438,11 @@ SEKTORER = {
     "samlet": ("Samlet forbruk", Samlet()),
 }
 
-STIL = """
-html { font-size: 14px; }
-.bslib-sidebar-layout > .sidebar > .sidebar-content { gap: 0.6rem; padding-top: 1rem; }
-.shiny-input-container { margin-bottom: 0.2rem; }
-.shiny-input-container .control-label { margin-bottom: 0; font-size: 0.93rem; }
-/* Kompakte skyveknapper: uten min/maks og rutenett, verdien står over håndtaket */
-.irs--shiny .irs-min, .irs--shiny .irs-max, .irs--shiny .irs-grid { display: none !important; }
-.irs--shiny { height: 46px; }
-.irs--shiny .irs-line, .irs--shiny .irs-bar { top: 32px; }
-.irs--shiny .irs-handle { top: 24px; }
-.irs--shiny .irs-single { top: 4px; font-size: 0.8rem; }
-.accordion-button { padding: 0.5rem 0.75rem; font-weight: 600; font-size: 0.95rem; }
-.accordion-body { padding: 0.5rem 0.75rem; }
-.nokkeltall table { min-width: 0 !important; width: 100%; font-size: 13px; }
-.nokkeltall td, .nokkeltall th { padding: 2px 6px 2px 0; }
-.nokkeltall p { font-size: 13px; }
-/* Ikke ton ned plottet mens et nytt regnes ut */
-.figur.recalculating { opacity: 1 !important; }
-.nav-underline { margin-bottom: 0.5rem; }
-"""
 
-app_ui = ui.page_navbar(
-    *[ui.nav_panel(navn, panel_ui(nokkel, sek), value=nokkel)
-      for nokkel, (navn, sek) in SEKTORER.items()],
-    id="sektor",
-    title="Energia – økt 1: forbruk",
-    header=ui.tags.style(STIL),
-    footer=ui.tags.footer(
-        ui.HTML(
-            "Energia-simulatoren for FYS1030, Universitetet i Oslo. © 2026 Anja Røyne. "
-            "Kode: <a href='https://opensource.org/license/mit'>MIT</a>, "
-            "tekst: <a href='https://creativecommons.org/licenses/by/4.0/deed.no'>CC BY 4.0</a>. "
-            "Værdata fra Meteorologisk institutt (MET Norway), "
-            "<a href='https://creativecommons.org/licenses/by/4.0/deed.no'>CC BY 4.0</a>. "
-            "<a href='https://github.com/aroyne/KraftsystemSimulator'>Kildekode</a>"
-        ),
-        class_="text-muted small border-top mt-4 pt-2 pb-3",
-    ),
-    fillable=False,
-    lang="nb",
-)
-
-
-def server(input, output, session):
-    def er_valgt(nokkel):
-        @reactive.calc
-        def aktiv():
-            return input.sektor() == nokkel
-        return aktiv
-
-    inputs = {}
-    for nokkel, (_, sek) in SEKTORER.items():
-        inputs[nokkel] = panel_server(nokkel, sek, er_valgt(nokkel))
+def _koble(inputs):
     SEKTORER["samlet"][1].andre = {
         k: (SEKTORER[k][1], inputs[k]) for k in ("husholdninger", "tjenesteyting", "industri")
     }
 
 
-app = App(app_ui, server)
+app = lag_app("okt1", "Energia – økt 1: forbruk", SEKTORER, _koble)

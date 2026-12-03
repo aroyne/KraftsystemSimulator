@@ -4,11 +4,13 @@
     python apper/bygg.py --vis        # og starter en lokal webserver for å teste
 
 Resultatet i bygg/ kan legges rett ut på GitHub Pages: det trengs ingen server.
-For hver app kopieres app.py sammen med modellen (energia/), værdataene (data/)
-og scenarioet (scenario/) inn i en midlertidig mappe, som Shinylive pakker.
+For hver app kopieres app.py sammen med felles.py, modellen (energia/), værdataene (data/),
+scenarioet (scenario/) og notebooken for økten (teksten «Slik regner modellen» hentes derfra)
+inn i en midlertidig mappe, som Shinylive pakker.
 """
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -16,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 ROT = Path(__file__).resolve().parent.parent
-APPER = ["okt1"]
+APPER = sorted(m.name for m in (ROT / "apper").iterdir() if (m / "app.py").exists())
 UTMAPPE = ROT / "bygg"
 
 # Notebookpanelene bruker ipywidgets og trengs ikke i nettappene.
@@ -29,8 +31,13 @@ def pakk_app(navn, tmp):
         shutil.rmtree(mappe)
     mappe.mkdir(parents=True)
     shutil.copy(ROT / "apper" / navn / "app.py", mappe / "app.py")
+    shutil.copy(ROT / "apper" / "felles.py", mappe / "felles.py")
+    # Bare notebooken appen henter tekst fra (NOTEBOOK = "..." i app.py)
+    notebook = re.search(r'^NOTEBOOK = "(.+?)"', (mappe / "app.py").read_text(encoding="utf-8"), re.M)
+    (mappe / "notebooks").mkdir()
+    shutil.copy(ROT / "notebooks" / notebook.group(1), mappe / "notebooks" / notebook.group(1))
     # Shinylive ser bare på importene i app.py, så pakkene modellen bruker, må listes her.
-    (mappe / "requirements.txt").write_text("numpy\npandas\nmatplotlib\npyyaml\n")
+    (mappe / "requirements.txt").write_text("numpy\npandas\nmatplotlib\npyyaml\nmarkdown-it-py\n")
     # Lisensen må følge med koden (MIT), og kildeangivelsen med værdataene (CC BY 4.0).
     shutil.copy(ROT / "LICENSE", mappe / "LICENSE")
     shutil.copytree(ROT / "energia", mappe / "energia", ignore=UTELAT)
@@ -59,7 +66,7 @@ def main():
     print(f"\nFerdig: {UTMAPPE / 'apper'}")
 
     if args.vis:
-        print("Åpne http://localhost:8008/apper/okt1/ (Ctrl+C for å stoppe)")
+        print("Åpne " + ", ".join(f"http://localhost:8008/apper/{n}/" for n in APPER) + " (Ctrl+C for å stoppe)")
         subprocess.run([sys.executable, "-m", "http.server", "8008", "--directory", str(UTMAPPE)])
 
 

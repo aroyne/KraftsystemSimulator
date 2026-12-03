@@ -9,8 +9,9 @@ og nedlasting av data som CSV-fil.
 
 > Under utvikling.
 
-**Nettapp for økt 1 (forbruk):** <https://aroyne.github.io/KraftsystemSimulator/apper/okt1/>
-(kjører Python i nettleseren; første oppstart tar litt tid)
+**Nettapper** (kjører Python i nettleseren; første oppstart tar litt tid):
+[økt 1: forbruk](https://aroyne.github.io/KraftsystemSimulator/apper/okt1/) ·
+[økt 2: varme og transport](https://aroyne.github.io/KraftsystemSimulator/apper/okt2/)
 
 **Notebookene uten installasjon:**
 [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aroyne/KraftsystemSimulator/main?urlpath=lab/tree/notebooks/1_forbruk.ipynb)
