@@ -1,7 +1,8 @@
 """Energia som helhet: oversikten («Energia i dag»), kraftsystemet og kraftmarkedet.
 
   - Energia i dag: nøkkeltall og plott for hele energisystemet, fra siste kjøring av kraftsystemet
-  - Eget kraftsystem: kraftverk, lagre og fjernvarme; markedet styrer driften time for time
+  - Eget kraftsystem: kraftverk og lagre; markedet styrer driften time for time
+  - Fjernvarme og spillvarme (under Varme): fjernvarmeanleggene, som er en del av kraftsystemet
   - Kraftmarked: prisene fra siste kjøring, og merit order for én time
 
 Forbruket kommer fra forbruksfanene (apper/forbruk.py). «Bruk i Energia» i Kraftverk-fanene
@@ -104,6 +105,8 @@ AVKRYSS = {
     "kullkraft_kraftvarme": "Kullkraft som kraftvarme",
     "gasskraft_kraftvarme": "Gasskraft som kraftvarme",
 }
+# Fjernvarmeanleggene velges under Varme → Fjernvarme og spillvarme
+VARME = ("varmepumpe_fjv_MW", "elkjel_MW", "varmelager_MWh", "gasskjel_MW", *AVKRYSS)
 REAKTORER = {k: v["navn"] for k, v in SCEN["produksjon"]["kjernekraft"]["typer"].items()}
 
 
@@ -131,6 +134,7 @@ class Kraftsystem(Sektor):
 
     def __init__(self, forbruk):
         self.forbruk = forbruk
+        self.fjernvarme_input = None   # fanen Varme → Fjernvarme og spillvarme; fylles inn av serveren
 
     def kontroller(self):
         return [
@@ -153,30 +157,26 @@ class Kraftsystem(Sektor):
                 _skyv("avfall_andel"), ui.output_ui("avfall_info"),
             ]),
             ("Priser", [_skyv("co2_pris"), _skyv("gasspris"), _skyv("kullpris")]),
-            ("Fjernvarme", [
-                ui.output_ui("fjv_info"), _avkryss("datasenter_varme"), _skyv("varmepumpe_fjv_MW"),
-                _avkryss("kjernekraft_kraftvarme"), _avkryss("kullkraft_kraftvarme"),
-                _avkryss("gasskraft_kraftvarme"), _skyv("elkjel_MW"), _skyv("varmelager_MWh"), _skyv("gasskjel_MW"),
-            ]),
+            ("Fjernvarme", [ui.output_ui("fjv_valgt")]),
         ]
 
     def tilbakestill(self, input):
         ui.update_select("lading", selected=BASIS_LADING)
         ui.update_select("kjernekraft_type", selected=BASISVALG["kjernekraft_type"])
         for navn in SKYV:
-            v = BASISVALG[navn]
-            ui.update_slider(navn, value=round(100 * v) if _prosent(navn) else v)
-        for navn in AVKRYSS:
-            ui.update_checkbox(navn, value=BASISVALG[navn])
+            if navn not in VARME:
+                v = BASISVALG[navn]
+                ui.update_slider(navn, value=round(100 * v) if _prosent(navn) else v)
         ui.update_select("uke", selected="0")
         self.teknologi.set({})
 
     def valg(self, input):
         v = dict(BASISVALG)
         for navn in SKYV:
-            v[navn] = input[navn]() / 100 if _prosent(navn) else input[navn]()
-        for navn in AVKRYSS:
-            v[navn] = input[navn]()
+            if navn not in VARME:
+                v[navn] = input[navn]() / 100 if _prosent(navn) else input[navn]()
+        if self.fjernvarme_input is not None:
+            v.update(fjernvarme_valg(self.fjernvarme_input))
         lading = input.lading()
         v.update(lading=None if lading == "transport" else lading, kjernekraft_type=input.kjernekraft_type(),
                  teknologi=copy.deepcopy(self.teknologi()))
@@ -233,8 +233,6 @@ class Kraftsystem(Sektor):
             "En uke": uke,
             "Per måned": lambda r, f: plott.kraftsystem_maaned(r),
             "Lager gjennom året": lambda r, f: plott.lagre_gjennom_aaret(r),
-            "Fjernvarme": lambda r, f: plott.fjernvarme_system(r),
-            "Spillvarme": lambda r, f: plott.spillvarme_system(r),
             "Mangel og overskudd": lambda r, f: plott.mangel_og_overskudd(r),
             "Kostnader": lambda r, f: plott.systemkostnader(r.attrs["oversikt"], r["el_totalt_MW"].sum() / 1000),
         }
@@ -287,12 +285,11 @@ class Kraftsystem(Sektor):
         @reactive.effect
         @reactive.event(input.tom)
         def _fjern_alle():
+            # Fjernvarmeanleggene nullstilles i koble_fjernvarme (de ligger i en annen fane)
             for navn in SKYV:
-                if navn not in PRISER:
+                if navn not in PRISER and navn not in VARME:
                     v = INGEN[navn]
                     ui.update_slider(navn, value=round(100 * v) if _prosent(navn) else v)
-            for navn in AVKRYSS:
-                ui.update_checkbox(navn, value=INGEN[navn])
             self.teknologi.set({})
 
         @render.ui
@@ -323,14 +320,10 @@ class Kraftsystem(Sektor):
                            f"{tall(a * kraftsystem.avfall_maks_MW(SCEN), 1)} MW strøm, pluss fjernvarme</span>")
 
         @render.ui
-        def fjv_info():
-            res = resultat()
-            if res is None:
-                return None
-            b = res["fjernvarmebehov_MW"]
-            return ui.HTML(f"<span style='{GRAA}'>Fjernvarmebehov (fra Forbruk): {tall(b.sum() / 1000)} "
-                           f"GWh i året, høyst {tall(b.max())} MW. Avfallet brukes først; deretter den kilden som "
-                           "gir billigst varme hver time, ut fra strømprisen.</span>")
+        def fjv_valgt():
+            linjer = fjernvarme_tekst(self.valg(input)) if self.fjernvarme_input is not None else []
+            return ui.div(ui.HTML("<br>".join(linjer + [
+                "Fjernvarmeanleggene velger du under <b>Varme → Fjernvarme og spillvarme</b>."])), style=GRAA)
 
         @reactive.effect
         @reactive.event(input.test)
@@ -374,6 +367,229 @@ class Kraftsystem(Sektor):
                 ui.div(ui.HTML(f"<table class='testtabell'><tr><th>Værår</th>{hode}</tr>{rader}</table>"),
                        style="overflow-x:auto", class_="mt-2"),
             )
+
+
+# ===========================================================================
+# Fjernvarme og spillvarme
+# ===========================================================================
+# Anleggene er en del av kraftsystemet (de bruker strøm og spillvarme, og markedet styrer dem time
+# for time), men velges i en egen fane under Varme. Kraftsystem.valg() leser dem herfra.
+
+def fjernvarme_valg(input):
+    """Fjernvarmeanleggene slik de er valgt i fanen."""
+    return {navn: input[navn]() for navn in VARME}
+
+
+def fjernvarme_tekst(valg):
+    """Kort oppsummering av fjernvarmeanleggene, til Eget kraftsystem."""
+    navn = {"datasenter_varme": "spillvarme fra datasenteret", "kjernekraft_kraftvarme": "kjernekraft som kraftvarme",
+            "kullkraft_kraftvarme": "kullkraft som kraftvarme", "gasskraft_kraftvarme": "gasskraft som kraftvarme"}
+    deler = [navn[n] for n in AVKRYSS if valg[n]]
+    for n, tekst, enhet in [("varmepumpe_fjv_MW", "sjøvannsvarmepumpe", "MW"), ("elkjel_MW", "elkjel", "MW"),
+                            ("varmelager_MWh", "varmelager", "MWh"), ("gasskjel_MW", "gasskjel", "MW")]:
+        if valg[n] > 0:
+            deler.append(f"{tekst} {tall(valg[n])} {enhet}")
+    if valg["avfall_andel"] > 0:
+        deler.insert(0, "avfallsforbrenningen")
+    return ["Fjernvarme: " + (", ".join(deler) if deler else "ingen anlegg") + "."]
+
+
+PLOTT_FJERNVARME = {
+    "Gjennom året": lambda r, f: plott.fjernvarme_system(r),
+    "Per måned": lambda r, f: plott.fjernvarme_maaned(r),
+    "Varighetskurve": lambda r, f: plott.varighetskurve(r, f, "fjernvarmebehov_MW",
+                                                        "Varighetskurve for fjernvarmebehovet"),
+    "Spillvarme": lambda r, f: plott.spillvarme_system(r),
+}
+
+
+def nokkeltall_fjernvarme(res):
+    """Fjernvarmedelen av nøkkeltallene for kraftsystemet."""
+    alle = kraftsystem.nokkeltall_system(res)
+    t = {}
+    med = False
+    for k, v in alle.items():
+        if k == "Fjernvarmebehov (GWh)":
+            med = True
+            t[k] = v
+            t["  – boliger (GWh)"] = res["fjernvarme_husholdninger_MW"].sum() / 1000
+            t["  – næringsbygg (GWh)"] = res["fjernvarme_tjenesteyting_MW"].sum() / 1000
+            t["Høyeste fjernvarmebehov (MW)"] = res["fjernvarmebehov_MW"].max()
+            t["Varmen leveres av"] = ""
+            continue
+        if k.startswith("CO₂"):
+            break
+        if med:
+            t[k] = v
+    t["Årskostnad, fjernvarmeanlegg (MNOK/år)"] = alle["Årskostnad, fjernvarmeanlegg (MNOK/år)"]
+    return t
+
+
+def status_ui(system, system_input):
+    """Linjen ved «Oppdater Energia»: er resultatet fra det som er valgt nå?"""
+    feil = system.forbruk.gyldig()
+    if feil:
+        return ui.span(ui.strong(feil), style="color:#b54708")
+    r = system.tilstand["resultat"]()
+    if r is None:
+        return ui.span("Regner ut …", class_="text-muted")
+    if system.forbruk.parametre() != r.attrs["forbruk"] or system.valg(system_input) != r.attrs["valg"]:
+        return ui.span(ui.strong("Du har endret noe siden siste kjøring – trykk Oppdater Energia."),
+                       style="color:#b54708")
+    return ui.span(f"Værår {system.tilstand['kjort_aar']()} (velges under Kraftsystem → Eget kraftsystem).",
+                   class_="text-muted")
+
+
+class Fjernvarme(Sektor):
+    """Fjernvarmeanleggene på Energia, og spillvarmen som kan brukes i dem."""
+
+    forklaring = ["fjernvarme", "kraftsystem_csv"]
+
+    def __init__(self, system: Kraftsystem):
+        self.system = system
+        self.system_input = None   # fylles inn av serveren
+
+    def lag_ui(self, id):
+        return fjernvarme_ui(id, self)
+
+    def lag_server(self, id, aktiv):
+        return fjernvarme_server(id, self, aktiv)
+
+    def plott(self, aar):
+        return PLOTT_FJERNVARME
+
+
+@module.ui
+def fjernvarme_ui(sek: Fjernvarme):
+    return ui.layout_sidebar(
+        ui.sidebar(
+            ui.output_ui("behov"),
+            ui.tags.h6("Spillvarme"),
+            _avkryss("datasenter_varme"), _skyv("varmepumpe_fjv_MW"),
+            _avkryss("kjernekraft_kraftvarme"), _avkryss("kullkraft_kraftvarme"), _avkryss("gasskraft_kraftvarme"),
+            ui.output_ui("kraftvarme_info"),
+            ui.tags.h6("Andre varmekilder og lager"),
+            _skyv("elkjel_MW"), _skyv("varmelager_MWh"), _skyv("gasskjel_MW"),
+            ui.input_action_button("tilbake", "Tilbakestill fjernvarmen", class_="btn-outline-secondary btn-sm"),
+            width=340,
+        ),
+        ui.p(ui.HTML(
+            "Fjernvarmen leverer varmt vann i rør til boliger og næringsbygg. Hvor mye som trengs, velger du "
+            "under <b>Forbruk</b> (andelen med fjernvarme). Her velger du anleggene som lager varmen. "
+            "Avfallsforbrenningen (under <b>Kraftsystem → Eget kraftsystem</b>) leverer alltid først; "
+            "deretter brukes den kilden som gir billigst varme hver time, ut fra strømprisen."),
+            style="max-width:900px"),
+        ui.div(
+            ui.input_action_button("oppdater", "Oppdater Energia", class_="btn-primary"),
+            ui.output_ui("status"),
+            class_="d-flex gap-3 align-items-center mb-3",
+        ),
+        ui.navset_underline(*[ui.nav_panel(navn, value=navn) for navn in PLOTT_FJERNVARME], id="fane"),
+        ui.layout_columns(
+            ui.output_ui("figur", class_="figur"),
+            ui.div(ui.output_ui("tabell"), class_="nokkeltall"),
+            col_widths={"sm": (12, 12), "xl": (7, 5)},
+        ),
+        forklaring_ui(sek),
+    )
+
+
+@module.server
+def fjernvarme_server(input, output, session, sek: Fjernvarme, aktiv):
+    system = sek.system
+
+    def res():
+        return system.tilstand["resultat"]()
+
+    def kjor():
+        system.utloser.set(system.utloser() + 1)
+
+    @reactive.effect
+    @reactive.event(aktiv)
+    def _forste_gang():
+        if aktiv():
+            with reactive.isolate():
+                if res() is None:
+                    kjor()
+
+    @reactive.effect
+    @reactive.event(input.oppdater)
+    def _oppdater():
+        with reactive.isolate():
+            kjor()
+
+    @reactive.effect
+    @reactive.event(input.tilbake)
+    def _tilbake():
+        for navn in VARME:
+            if navn in AVKRYSS:
+                ui.update_checkbox(navn, value=BASISVALG[navn])
+            else:
+                ui.update_slider(navn, value=BASISVALG[navn])
+
+    @render.ui
+    def status():
+        return status_ui(system, sek.system_input)
+
+    @render.ui
+    def behov():
+        r = res()
+        if r is None:
+            return None
+        b = r["fjernvarmebehov_MW"]
+        return ui.p(ui.HTML(f"Fjernvarmebehov (fra Forbruk): <b>{tall(b.sum() / 1000)} GWh</b> i året, "
+                            f"høyst {tall(b.max())} MW."), style=GRAA)
+
+    @render.ui
+    def kraftvarme_info():
+        r = res()
+        if r is None:
+            return None
+        valgt = [n.split("_")[0] for n in AVKRYSS if n.endswith("_kraftvarme") and input[n]()]
+        mangler = [PROD[n]["kortnavn"].lower() for n in valgt if f"prod_{n}_MW" not in r]
+        if not mangler:
+            return None
+        return ui.p(ui.HTML(f"Energia har ingen {' eller '.join(mangler)} ennå, så den avkrysningen har ingen "
+                            "virkning. Bygg kraftverket under <b>Kraftsystem → Eget kraftsystem</b>."), style=SVAK)
+
+    @render.ui
+    def tabell():
+        r = res()
+        if r is None:
+            return None
+        forrige = system.tilstand["forrige"]()
+        fo = nokkeltall_fjernvarme(forrige) if forrige is not None else {}
+        vm = int((r["varme_mangel_MW"] > 0.01).sum())
+        info = (f"<b style='color:#b54708'>Fjernvarmen dekkes ikke i {vm} timer.</b>" if vm else
+                "<b style='color:#1a7f37'>Fjernvarmen er dekket hele året.</b>")
+        if r["fjernvarmebehov_MW"].sum() < 1:
+            info = "Ingen fjernvarme i forbruket. Velg en andel fjernvarme under Forbruk."
+        return ui.HTML(tabell_html(nokkeltall_fjernvarme(r), fo, info))
+
+    @render.ui
+    def figur():
+        r = res()
+        if r is None:
+            return None
+        return svg_bilde(PLOTT_FJERNVARME[input.fane()](r, system.tilstand["forrige"]()), input.fane())
+
+    return input
+
+
+def koble_fjernvarme(system: Kraftsystem, fjernvarme: Fjernvarme, inputs, fane="fjernvarme"):
+    """Kraftsystemet leser fjernvarmeanleggene fra fanen, og «Fjern alle kraftverk» nullstiller dem."""
+    system.fjernvarme_input = inputs[fane]
+    fjernvarme.system_input = inputs["system"]
+
+    @reactive.effect
+    @reactive.event(inputs["system"]["tom"], ignore_init=True)
+    def _fjern_alle():
+        for navn in VARME:
+            if navn in AVKRYSS:
+                ui.update_checkbox(f"{fane}-{navn}", value=INGEN[navn])
+            else:
+                ui.update_slider(f"{fane}-{navn}", value=INGEN[navn])
+
 
 
 # ===========================================================================
@@ -627,8 +843,8 @@ def _koble_ett(system, navn, sek, inputs):
 
 INTRO = (
     "<p>Slik ser energisystemet på Energia ut nå, time for time gjennom et helt år: forbruket du har "
-    "valgt under <b>Forbruk</b>, og kraftverkene, lagrene og fjernvarmeanleggene under "
-    "<b>Kraftsystem → Eget kraftsystem</b>. Utgangspunktet er Energia i dag: mest vannkraft, pluss "
+    "valgt under <b>Forbruk</b>, kraftverkene og lagrene under <b>Kraftsystem → Eget kraftsystem</b> "
+    "og fjernvarmeanleggene under <b>Varme → Fjernvarme og spillvarme</b>. Utgangspunktet er Energia i dag: mest vannkraft, pluss "
     "vind, litt sol, avfallsforbrenning og gasskraft i reserve.</p>"
 )
 
@@ -646,8 +862,6 @@ PLOTT_OVERSIKT = {
         ("el_fjernvarme_MW", "Fjernvarme (varmepumper, elkjel)", plott.GRAA)]),
     "Kaldeste uke": lambda r: plott.kraftsystem_uke(
         r, plott._kaldeste_uke_start(r), f"Kaldeste uke ({plott._kaldeste_uke_start(r):%d.%m.}–)"),
-    "Fjernvarme": lambda r: plott.fjernvarme_system(r),
-    "Spillvarme": lambda r: plott.spillvarme_system(r),
 }
 
 
@@ -743,19 +957,7 @@ def oversikt_server(input, output, session, sek: Oversikt, aktiv):
 
     @render.ui
     def status():
-        feil = system.forbruk.gyldig()
-        if feil:
-            return ui.span(ui.strong(feil), style="color:#b54708")
-        r = res()
-        if r is None:
-            return ui.span("Regner ut …", class_="text-muted")
-        endret = (system.forbruk.parametre() != r.attrs["forbruk"]
-                  or system.valg(sek.system_input) != r.attrs["valg"])
-        if endret:
-            return ui.span(ui.strong("Du har endret forbruket eller kraftsystemet siden siste kjøring – trykk "
-                                     "Oppdater Energia."), style="color:#b54708")
-        return ui.span(f"Værår {system.tilstand['kjort_aar']()} (velges under Kraftsystem → Eget kraftsystem).",
-                       class_="text-muted")
+        return status_ui(system, sek.system_input)
 
     @render.ui
     def tabell():

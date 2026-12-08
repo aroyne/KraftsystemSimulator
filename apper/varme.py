@@ -1,8 +1,12 @@
-"""Varme: varmepumper og varmekraftverk.
+"""Varme: oppvarming og varmtvann i bygningene, varmepumper og varmekraftverk.
 
-Begge fanene er «laber»: de viser fysikken (Carnot, COP, energiflyt, kraftvarme) for ett
-anlegg, og endrer ikke Energia. Husholdningsscenarioene i varmepumpefanen og
-fjernvarmebehovet i varmekraftverkfanen er basisløsningen.
+  - Oppvarming og varmtvann: hvordan varmebehovet på Energia dekkes, med forbruket fra
+    forbruksfanene (endrer ikke noe selv)
+  - Varmepumper og Varmekraftverk: «laber» som viser fysikken (Carnot, COP, energiflyt,
+    kraftvarme) for ett anlegg, og som ikke endrer Energia. Varmepumpefanen sammenligner
+    oppvarmingsløsninger for boligene på Energia slik de er nå; fjernvarmebehovet i
+    varmekraftverkfanen er basisløsningen.
+Fjernvarme og spillvarme (en del av Energia) ligger i apper/system.py.
 """
 
 import copy
@@ -11,7 +15,7 @@ import numpy as np
 import pandas as pd
 from shiny import reactive, ui
 
-from energia import plott, scenario, varmekraft, varmepumpe
+from energia import energiregnskap, plott, scenario, varmekraft, varmepumpe
 from energia.sektorer import husholdninger, tjenesteyting
 from energia.visning import endringer, tall
 from felles import Sektor, skyv
@@ -33,6 +37,121 @@ def _fjernvarmebehov(aar, vaer):
 
 
 # ===========================================================================
+# Oppvarming og varmtvann
+# ===========================================================================
+
+STABEL_VARME_BRUK = [
+    ("varmebehov_rom_MW", "Boliger: romoppvarming", plott.BLAA),
+    ("varmebehov_varmtvann_MW", "Boliger: varmtvann", plott.TURKIS),
+    ("tj_varme_oppvarming_MW", "Næringsbygg: oppvarming", plott.ORANSJE),
+    ("tj_varme_varmtvann_MW", "Næringsbygg: varmtvann", plott.GUL),
+]
+
+
+class Oppvarming(Sektor):
+    """Varmebehovet i boliger og næringsbygg, og hvordan det dekkes, med forbruket fra forbruksfanene."""
+
+    forklaring = ["oppvarming", ("husholdninger", "Kolonnene")]
+    oppdater_ved_visning = True
+    plott_over_tabell = True
+
+    def __init__(self):
+        self.andre = {}   # «husholdninger»/«tjenesteyting» → (Sektor, input); fylles inn av serveren
+
+    def kontroller(self):
+        return [(None, [ui.p(ui.HTML(
+            "Her ser du varmen i boligene og næringsbyggene på Energia. Oppvarmingen velger du under "
+            "<b>Forbruk → Husholdninger</b> og <b>Forbruk → Tjenesteyting og turisme</b>; fanen regnes ut på nytt "
+            "hver gang du åpner den."), class_="small")])]
+
+    def tilbakestill(self, input):
+        pass
+
+    def _param(self, nokkel):
+        sek, inp = self.andre[nokkel]
+        return sek.parametre(inp)
+
+    def beregn(self, input, vaer):
+        h = husholdninger.beregn(self._param("husholdninger"), vaer, SOL_TAK, vp=SCEN["varmepumper"])
+        tj = tjenesteyting.beregn(self._param("tjenesteyting"), vaer, SOL_TAK)
+        kol = ["varmebehov_MW", "varme_oppvarming_MW", "varme_varmtvann_MW", "varme_direkte_el_MW",
+               "varme_varmepumpe_MW", "el_varmepumpe_MW", "fjernvarme_MW", "el_oppvarming_MW", "el_varmtvann_MW"]
+        res = pd.concat([h, tj[kol].add_prefix("tj_")], axis=1)
+        # Varmen fra hver type løsning, til plottene
+        res["varme_direkte_el_MW"] = res["rom_panelovn_MW"] + res["vv_bereder_MW"] + res["tj_varme_direkte_el_MW"]
+        res["varme_varmepumper_MW"] = (res["rom_luft_luft_MW"] + res["rom_bergvarme_MW"] + res["vv_bergvarme_MW"]
+                                       + res["vv_varmepumpebereder_MW"] + res["tj_varme_varmepumpe_MW"])
+        res["varme_fjernvarme_MW"] = res["fjernvarme_MW"] + res["tj_fjernvarme_MW"]
+        res["varme_ved_MW"] = res["rom_ved_MW"]
+        res["el_varme_MW"] = (res["el_oppvarming_MW"] + res["el_varmtvann_MW"]
+                              + res["tj_el_oppvarming_MW"] + res["tj_el_varmtvann_MW"])
+        res.attrs.update(h.attrs)
+        return res
+
+    @staticmethod
+    def _deler(res):
+        h = res
+        tj = res[[c for c in res.columns if c.startswith("tj_")]].rename(columns=lambda c: c[3:])
+        return h, tj
+
+    def nokkeltall(self, res, aar):
+        G = lambda k: res[k].sum() / 1000
+        L = energiregnskap.varmestrommer(*self._deler(res))
+        omgivelse = sum(x for fra, _, x, _ in L if fra == "Omgivelsesvarme")
+        tap = sum(x for _, til, x, _ in L if til == "Tap")
+        el = G("el_varme_MW")
+        el_varme = G("varme_direkte_el_MW") + G("varme_varmepumper_MW")
+        behov = G("varmebehov_rom_MW") + G("varmebehov_varmtvann_MW") + G("tj_varmebehov_MW")
+        return {
+            "Varmebehov (GWh/år)": behov,
+            "  – boliger: romoppvarming (GWh)": G("varmebehov_rom_MW"),
+            "  – boliger: varmtvann (GWh)": G("varmebehov_varmtvann_MW"),
+            "  – næringsbygg: oppvarming (GWh)": G("tj_varme_oppvarming_MW"),
+            "  – næringsbygg: varmtvann (GWh)": G("tj_varme_varmtvann_MW"),
+            "Varmen dekkes av": "",
+            "  – direkte elektrisk: panelovner, beredere (GWh)": G("varme_direkte_el_MW"),
+            "  – varmepumper (GWh)": G("varme_varmepumper_MW"),
+            "  – fjernvarme (GWh)": G("varme_fjernvarme_MW"),
+            "  – ved, varme i rommet (GWh)": G("varme_ved_MW"),
+            "Strøm til oppvarming og varmtvann (GWh)": el,
+            "Omgivelsesvarme fra varmepumpene (GWh)": omgivelse,
+            "Effektfaktor for oppvarmingen med strøm": el_varme / el if el else float("nan"),
+            "Høyeste strømforbruk til varme (MW)": res["el_varme_MW"].max(),
+            "Energi i veden (GWh)": G("ved_MW"),
+            "Tap: vedovner og beredere (GWh)": tap,
+        }
+
+    def info(self, res, aar):
+        return f"Boliger og næringsbygg på Energia, værår {aar}. Forbruket er som valgt under Forbruk."
+
+    def plott(self, aar):
+        def flyt(r, f):
+            return plott.energiflyt(energiregnskap.varmestrommer(*self._deler(r)),
+                                    f"Varmeflyt i boliger og næringsbygg, {r.index[0].year} (GWh)",
+                                    noder=energiregnskap.VARMENODER, X={0: 0.0, 1: 1.7, 2: 3.4},
+                                    etikett_midt="hoyre")
+        return {
+            "Varmeflyt": flyt,
+            "Per måned": lambda r, f: plott.varme_per_maaned(r),
+            "Kaldeste uke": lambda r, f: plott.kaldeste_uke(r, plott.STABEL_VARME),
+            "Varmebehov": lambda r, f: plott.maanedlig(r, STABEL_VARME_BRUK, "Varmebehovet per måned"),
+            "Varmepumpenes COP": lambda r, f: plott.cop_i_energia(r),
+        }
+
+    def endringer(self, input):
+        ut = []
+        for sek, inp in self.andre.values():
+            ut += sek.endringer(inp)
+        return ut
+
+    def beskrivelse(self):
+        return "oppvarming og varmtvann"
+
+    def filnavn(self, input):
+        return f"oppvarming_{input.aar()}"
+
+
+# ===========================================================================
 # Varmepumper
 # ===========================================================================
 
@@ -42,10 +161,11 @@ class Varmepumper(Sektor):
 
     forklaring = ["varmepumper", ("transport", "Kolonnene")]
     basis = SCEN["varmepumper"]
+    husholdninger = None   # (Sektor, input) for Forbruk → Husholdninger; fylles inn av serveren
     STANDARD = "luft_luft"
     SCENARIER = {
         "Bare panelovner": {"panelovn": 1},
-        "Basisløsningen": None,
+        "Energia nå": None,
         "Alle luft-luft": {"luft_luft_varmepumpe": 1},
         "Alle bergvarme": {"bergvarme": 1},
     }
@@ -90,8 +210,14 @@ class Varmepumper(Sektor):
             "cop": varmepumpe.cop(type_, vp, vaer),
         })
         scenarier = {}
+        # Boligene på Energia slik de er valgt under Forbruk → Husholdninger
+        if self.husholdninger is not None:
+            sek, inp = self.husholdninger
+            boliger = sek.parametre(inp)
+        else:
+            boliger = SCEN["husholdninger"]
         for navn, blanding in self.SCENARIER.items():
-            p = copy.deepcopy(SCEN["husholdninger"])
+            p = copy.deepcopy(boliger)
             if blanding is not None:
                 p["oppvarming"] = {k: blanding.get(k, 0) for k in p["oppvarming"]}
             scenarier[navn] = husholdninger.beregn(p, vaer, vp=vp)

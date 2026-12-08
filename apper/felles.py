@@ -79,18 +79,16 @@ def skyv(id, tekst, min, max, verdi, step=1):
     return ui.input_slider(id, tekst, min=min, max=max, value=verdi, step=step, width="100%", sep=" ")
 
 
-def sumtekst(verdier):
-    s = sum(verdier)
-    if s == 100:
-        return ui.span(f"Sum: {s:g} %", class_="text-muted small")
-    return ui.span(f"Sum: {s:g} % – skaleres til 100 % når du kjører", style="color:#b54708",
-                   class_="small")
+def rest(input, ider):
+    """Andelen (i prosent) som blir igjen til «resten» når skyveknappene ider er stilt inn."""
+    return max(0, 100 - sum(input[i]() for i in ider))
 
 
 class Sektor:
     """Det som skiller sektorene. Tilsvarer underklassene av Panel i paneler.py."""
 
     oppdater_ved_visning = False   # Regnes ut på nytt hver gang fanen åpnes (samlet forbruk)
+    plott_over_tabell = False      # Plottet over nøkkeltallene med hele bredden (f.eks. energiflyt)
     # «Slik regner modellen» m.m.: liste med filnavn i tekst/ (uten .md), eller
     # (filnavn, begynnelsen på avsnittstittelen) for å ta med bare noen av avsnittene
     forklaring = []
@@ -100,8 +98,10 @@ class Sektor:
         Overskrift None betyr at elementene vises direkte, ikke i en sammenleggbar gruppe."""
         raise NotImplementedError
 
-    def summer(self):
-        """{output-id: funksjon(input) -> liste med prosentverdier}"""
+    def andeler(self):
+        """Andeler som til sammen er 100 %: {output-id: ([skyveknapp-id-er], navn på resten)}.
+        Resten har ingen skyveknapp; den vises som tekst i output-id. Går summen over 100 %,
+        settes skyveknappen som ble flyttet tilbake, så resten blir 0 %."""
         return {}
 
     def server(self, input):
@@ -248,15 +248,24 @@ def _sidepanel_innhold(sek):
     return ut
 
 
-def vis_summer(sek, input, output):
-    """Summen av prosentandelene under skyveknappene (f.eks. boligtyper)."""
-    for oid, verdier in sek.summer().items():
-        def lag(verdier=verdier):
+def vis_andeler(sek, input, output):
+    """Resten under skyveknappene for andeler (f.eks. panelovner), og grensen på 100 %."""
+    for oid, (ider, navn) in sek.andeler().items():
+        def lag(ider=ider, navn=navn):
             @render.ui
-            def _sum():
-                return sumtekst(verdier(input))
-            return _sum
+            def _rest():
+                return ui.p(ui.HTML(f"{navn}: <b>{rest(input, ider):g} %</b> (resten)"), class_="small mb-2")
+            return _rest
         output(id=oid)(lag())
+        for i in ider:
+            def grense(i=i, ider=ider):
+                @reactive.effect
+                @reactive.event(input[i], ignore_init=True)
+                def _grense():
+                    andre = sum(input[j]() for j in ider if j != i)
+                    if input[i]() + andre > 100:
+                        ui.update_slider(i, value=100 - andre)
+            grense()
 
 
 @module.ui
@@ -281,8 +290,9 @@ def panel_ui(sek: Sektor):
         ui.navset_underline(*[ui.nav_panel(navn, value=navn) for navn in plottfaner], id="fane"),
         ui.layout_columns(
             ui.div(sek.over_plott(), ui.output_ui("figur", class_="figur")),
-            ui.div(ui.output_ui("tabell"), class_="nokkeltall"),
-            col_widths={"sm": (12, 12), "xl": (7, 5)},
+            ui.div(ui.output_ui("tabell"), class_="nokkeltall",
+                   style="max-width:760px" if sek.plott_over_tabell else None),
+            col_widths=(12, 12) if sek.plott_over_tabell else {"sm": (12, 12), "xl": (7, 5)},
         ),
         ui.output_ui("vaerinfo"),
         sek.under_panel(),
@@ -300,7 +310,7 @@ def panel_server(input, output, session, sek: Sektor, aktiv):
     utloser = sek.utloser = reactive.value(0)
     sist = {"klikk": 0, "utloser": 0}
 
-    vis_summer(sek, input, output)
+    vis_andeler(sek, input, output)
     sek.tilstand = {"resultat": resultat, "forrige": forrige, "kjort_aar": kjort_aar}
     sek.server(input)
 
@@ -367,7 +377,8 @@ def panel_server(input, output, session, sek: Sektor, aktiv):
         res = resultat()
         if res is None:
             return None
-        return svg_bilde(sek.plott(kjort_aar())[input.fane()](res, forrige()), input.fane())
+        return svg_bilde(sek.plott(kjort_aar())[input.fane()](res, forrige()), input.fane(),
+                         maks_bredde=1150 if sek.plott_over_tabell else 900)
 
     @render.ui
     def om_nedlasting():

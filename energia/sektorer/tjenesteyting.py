@@ -33,6 +33,11 @@ KOLONNER = {
     "varmebehov_MW": "Varmebehov (rom og varmtvann)",
     "kjolebehov_MW": "Kjølebehov",
     "fjernvarme_MW": "Fjernvarme levert",
+    "varme_oppvarming_MW": "Varmebehov, oppvarming",
+    "varme_varmtvann_MW": "Varmebehov, varmtvann",
+    "varme_direkte_el_MW": "Varme fra direkte elektrisk oppvarming",
+    "varme_varmepumpe_MW": "Varme fra varmepumper",
+    "el_varmepumpe_MW": "Strøm til varmepumpene",
 }
 
 
@@ -172,6 +177,11 @@ def beregn(p, vaer, sol_tak=None):
     res["varmebehov_MW"] = varme["oppvarming"] + varme["varmtvann"]
     res["kjolebehov_MW"] = varme["kjoling"]
     res["fjernvarme_MW"] = res["varmebehov_MW"] * andel_fjv
+    res["varme_oppvarming_MW"] = varme["oppvarming"]
+    res["varme_varmtvann_MW"] = varme["varmtvann"]
+    res["varme_direkte_el_MW"] = res["varmebehov_MW"] * o["direkte_elektrisk"] / sum_o
+    res["varme_varmepumpe_MW"] = res["varmebehov_MW"] * o["varmepumpe"] / sum_o
+    res["el_varmepumpe_MW"] = res["varme_varmepumpe_MW"] / p["cop_varmepumpe"]
     for k, behov in el_per_type.items():
         res[f"el_{k}_MW"] = sum(strom(behov).values())
 

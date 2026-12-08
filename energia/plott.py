@@ -129,7 +129,7 @@ def uke(res, start, tittel, stabel=None):
     ax.stackplot(utsnitt.index, [utsnitt[k] for k, _, _ in stabel],
                  colors=[f for _, _, f in stabel], labels=[n for _, n, _ in stabel],
                  edgecolor="white", linewidth=0.5)
-    ax.set_ylim(0, utsnitt["el_totalt_MW"].max() * 1.2)
+    ax.set_ylim(0, utsnitt[[k for k, _, _ in stabel]].sum(axis=1).max() * 1.2)
     _stil(ax, tittel, "MW")
     h, l = ax.get_legend_handles_labels()
     ax.legend(h[::-1], l[::-1], frameon=False, loc="upper left", ncol=min(len(stabel), 5), fontsize=9)
@@ -996,7 +996,7 @@ def fjernvarme_system(res):
     """Hvem dekker fjernvarmen gjennom året (døgnsnitt), og strømmen som går med."""
     from energia.kraftsystem import VARMEKILDER
     if res["fjernvarmebehov_MW"].sum() < 1:
-        return tom_figur("Ingen fjernvarme i forbruket (velges i økt 1).")
+        return tom_figur("Ingen fjernvarme i forbruket (velges under Forbruk).")
     dogn = res.select_dtypes("number").resample("D").mean()
     fig, (ax, ax_el) = plt.subplots(2, 1, figsize=(9, 6), sharex=True, gridspec_kw={"height_ratios": [3, 1.2]})
     kilder = [k for k in VARMEKILDER if f"varme_{k}_MW" in res]
@@ -1067,10 +1067,13 @@ def _gwh(x):
     return f"{x:,.0f}".replace(",", " ")
 
 
-def energiflyt(strommer, tittel="Energiflyt på Energia"):
+def energiflyt(strommer, tittel="Energiflyt på Energia", noder=None, X=None, fete=("Kraftverk", "Strøm", "Fjernvarme"),
+               etikett_midt="over"):
     """Sankey-diagram for energiregnskapet: kilder → kraftverk → strøm → fjernvarme →
     sluttbruk og tap. strommer: liste med (fra, til, GWh, energiform) fra
-    energia.energiregnskap.strommer(). Fargen på hver strøm viser energiformen."""
+    energia.energiregnskap.strommer(). Fargen på hver strøm viser energiformen.
+    noder: {node: (kolonne, rekkefølge)}, X: {kolonne: x}. Standard: hele Energia.
+    etikett_midt: «over» eller «hoyre» (tekst for nodene i midten)."""
     from collections import defaultdict
 
     from matplotlib.patches import Patch, PathPatch, Rectangle
@@ -1078,20 +1081,24 @@ def energiflyt(strommer, tittel="Energiflyt på Energia"):
 
     from energia.energiregnskap import FORMER, NODER
 
+    noder_inn = NODER if noder is None else noder
+    X = X or {0: 0.0, 1: 1.25, 2: 2.35, 3: 3.3, 4: 4.3}
+    siste = max(X)
+
     inn, ut = defaultdict(float), defaultdict(float)
     for fra, til, x, _ in strommer:
         ut[fra] += x
         inn[til] += x
+    NODER = noder_inn
     noder = [n for n in NODER if inn[n] + ut[n] > 1e-6]
     verdi = {n: max(inn[n], ut[n]) for n in noder}
-    kolonner = {k: sorted([n for n in noder if NODER[n][0] == k], key=lambda n: NODER[n][1]) for k in range(5)}
+    kolonner = {k: sorted([n for n in noder if NODER[n][0] == k], key=lambda n: NODER[n][1]) for k in X}
     storst = max(sum(verdi[n] for n in kol) for kol in kolonner.values() if kol)
     gap = 0.03 * storst
     hoyder = {k: sum(verdi[n] for n in kol) + gap * (len(kol) - 1) for k, kol in kolonner.items() if kol}
     H = max(hoyder.values())
 
     # Plassering: x per kolonne, toppen av hver node (kolonnene sentreres i høyden)
-    X = {0: 0.0, 1: 1.25, 2: 2.35, 3: 3.3, 4: 4.3}
     B = 0.07   # nodebredde
     topp = {}
     for k, kol in kolonner.items():
@@ -1131,14 +1138,17 @@ def energiflyt(strommer, tittel="Energiflyt på Energia"):
         tekst = f"{n}  {_gwh(v)}"
         if k == 0:
             ax.text(X[k] - 0.04, midt, tekst, ha="right", va="center", fontsize=9, color=SVART)
-        elif k == 4:
+        elif k == siste:
             ax.text(X[k] + B + 0.04, midt, tekst, ha="left", va="center", fontsize=9, color=SVART)
+        elif etikett_midt == "hoyre":
+            ax.text(X[k] + B + 0.03, midt, tekst, ha="left", va="center", fontsize=8.5, color=SVART,
+                    bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1.0))
         else:
             ax.text(X[k] + B / 2, topp[n] + 0.012 * H, tekst, ha="center", va="bottom", fontsize=9,
-                    color=SVART, fontweight="bold" if n in ("Kraftverk", "Strøm", "Fjernvarme") else "normal",
+                    color=SVART, fontweight="bold" if n in fete else "normal",
                     bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1.5))
 
-    ax.set_xlim(-1.15, 5.45)
+    ax.set_xlim(min(X.values()) - 1.15, X[siste] + 1.15)
     ax.set_ylim(-0.02 * H, 1.06 * H)
     ax.axis("off")
     ax.set_title(tittel, loc="left", fontsize=12, fontweight="bold")
@@ -1151,3 +1161,47 @@ def energiflyt(strommer, tittel="Energiflyt på Energia"):
               loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=min(len(former), 5), frameon=False, fontsize=9)
     fig.tight_layout()
     return fig
+
+
+# ===========================================================================
+# Varme i bygningene og fjernvarme
+# ===========================================================================
+
+STABEL_VARME = [
+    ("varme_direkte_el_MW", "Direkte elektrisk (panelovner, beredere)", BLAA),
+    ("varme_varmepumper_MW", "Varmepumper", TURKIS),
+    ("varme_fjernvarme_MW", "Fjernvarme", ROED),
+    ("varme_ved_MW", "Ved", ORANSJE),
+]
+
+
+def varme_per_maaned(res):
+    return maanedlig(res, STABEL_VARME, "Varmen i boliger og næringsbygg per måned")
+
+
+def cop_i_energia(res):
+    """COP for varmepumpene på Energia gjennom året (døgnsnitt), med utetemperaturen under."""
+    dogn = res[["cop_luft_luft", "cop_bergvarme", "temperatur_C"]].resample("D").mean()
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(9, 5.6), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
+    ax1.plot(dogn.index, dogn["cop_bergvarme"], color=FIOLETT, linewidth=2, label="Bergvarme")
+    ax1.plot(dogn.index, dogn["cop_luft_luft"], color=TURKIS, linewidth=2, label="Luft-luft")
+    ax1.axhline(res.attrs["cop_varmepumpebereder"], color=ORANSJE, linewidth=1.5, linestyle="--",
+                label="Bereder med varmepumpe")
+    ax1.axhline(1, color=GRAA, linewidth=1, linestyle=":", label="Panelovn (COP = 1)")
+    ax1.set_ylim(0, None)
+    ax1.legend(frameon=False, fontsize=9, ncol=2)
+    _stil(ax1, "Varmepumpenes effektfaktor (COP) gjennom året, døgnsnitt", "COP")
+    ax2.plot(dogn.index, dogn["temperatur_C"], color=MOERKGRAA, linewidth=1.2)
+    _stil(ax2, "", "Ute (°C)")
+    _datoakse(ax2)
+    fig.tight_layout()
+    return fig
+
+
+def fjernvarme_maaned(res):
+    """Fjernvarme per måned, fordelt på kildene."""
+    from energia.kraftsystem import VARMEKILDER
+    stabel = [(f"varme_{k}_MW", navn, VARMEFARGE[k]) for k, navn in VARMEKILDER.items() if f"varme_{k}_MW" in res]
+    if res["varme_mangel_MW"].sum() > 1:
+        stabel.append(("varme_mangel_MW", "Mangel", ROSA))
+    return maanedlig(res, stabel, "Fjernvarme per måned: hvem leverer varmen?")

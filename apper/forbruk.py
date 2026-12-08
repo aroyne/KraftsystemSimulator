@@ -11,7 +11,7 @@ from shiny import ui
 from energia import klima, plott, scenario
 from energia.sektorer import husholdninger, industri, tjenesteyting, transport
 from energia.visning import endringer, tall
-from felles import Sektor, skyv as _skyv
+from felles import Sektor, rest, skyv as _skyv
 
 SCEN = scenario.last_scenario()
 SOL_TAK = SCEN["produksjon"]["sol_tak"]
@@ -25,6 +25,11 @@ NAVN_OPPV_HUS = {
     "panelovn": "Panelovner (%)", "luft_luft_varmepumpe": "Luft-luft-varmepumpe (%)",
     "bergvarme": "Bergvarme (%)", "fjernvarme": "Fjernvarme (%)", "ved": "Ved (%)",
 }
+
+
+# Andelene som er «resten» (uten skyveknapp), så summen alltid er 100 %
+REST_BOLIG = "leilighet"
+REST_OPPV_HUS = "panelovn"
 
 
 class Husholdninger(Sektor):
@@ -42,17 +47,19 @@ class Husholdninger(Sektor):
             ]),
             ("Boligtyper", [
                 *[_skyv(f"bolig_{k}", f"{k.capitalize()} (%)", 0, 100, round(100 * v["andel"]))
-                  for k, v in p["boligtyper"].items()],
-                ui.output_ui("sum_bolig"),
+                  for k, v in p["boligtyper"].items() if k != REST_BOLIG],
+                ui.output_ui("rest_bolig"),
             ]),
             ("Oppvarming", [
                 *[_skyv(f"oppv_{k}", NAVN_OPPV_HUS.get(k, k), 0, 100, round(100 * v))
-                  for k, v in p["oppvarming"].items()],
-                ui.output_ui("sum_oppv"),
+                  for k, v in p["oppvarming"].items() if k != REST_OPPV_HUS],
+                ui.output_ui("rest_oppv"),
             ]),
-            ("Annet forbruk", [
+            ("Varmtvann og annet forbruk", [
                 _skyv("liter", "Varmtvann (liter/person/døgn)", 20, 100,
                       p["varmtvann"]["liter_per_person_dogn"], 5),
+                _skyv("vpb", "Beredere med varmepumpe (% av el-beredere)", 0, 100,
+                      round(100 * p["varmtvann"]["andel_varmepumpebereder"]), 5),
                 _skyv("el_spes", "Lys og apparater (kWh/bolig/år)", 2000, 8000,
                       p["el_spesifikt"]["kWh_per_bolig_aar"], 250),
             ]),
@@ -62,10 +69,10 @@ class Husholdninger(Sektor):
             ]),
         ]
 
-    def summer(self):
+    def andeler(self):
         return {
-            "sum_bolig": lambda i: [i[f"bolig_{k}"]() for k in self.basis["boligtyper"]],
-            "sum_oppv": lambda i: [i[f"oppv_{k}"]() for k in self.basis["oppvarming"]],
+            "rest_bolig": ([f"bolig_{k}" for k in self.basis["boligtyper"] if k != REST_BOLIG], "Leilighet"),
+            "rest_oppv": ([f"oppv_{k}" for k in self.basis["oppvarming"] if k != REST_OPPV_HUS], "Panelovner"),
         }
 
     def tilbakestill(self, input):
@@ -73,10 +80,13 @@ class Husholdninger(Sektor):
         ui.update_select("isolasjon", selected=p["isolasjon"])
         ui.update_slider("innetemp", value=p["innetemperatur_C"])
         for k, v in p["boligtyper"].items():
-            ui.update_slider(f"bolig_{k}", value=round(100 * v["andel"]))
+            if k != REST_BOLIG:
+                ui.update_slider(f"bolig_{k}", value=round(100 * v["andel"]))
         for k, v in p["oppvarming"].items():
-            ui.update_slider(f"oppv_{k}", value=round(100 * v))
+            if k != REST_OPPV_HUS:
+                ui.update_slider(f"oppv_{k}", value=round(100 * v))
         ui.update_slider("liter", value=p["varmtvann"]["liter_per_person_dogn"])
+        ui.update_slider("vpb", value=round(100 * p["varmtvann"]["andel_varmepumpebereder"]))
         ui.update_slider("el_spes", value=p["el_spesifikt"]["kWh_per_bolig_aar"])
         ui.update_slider("sol", value=round(100 * p["solceller"]["andel_boliger"]))
 
@@ -84,10 +94,14 @@ class Husholdninger(Sektor):
         p = copy.deepcopy(self.basis)
         p["isolasjon"] = input.isolasjon()
         p["innetemperatur_C"] = input.innetemp()
+        ider = self.andeler()
         for k in p["boligtyper"]:
-            p["boligtyper"][k]["andel"] = input[f"bolig_{k}"]() / 100
-        p["oppvarming"] = {k: input[f"oppv_{k}"]() / 100 for k in p["oppvarming"]}
+            p["boligtyper"][k]["andel"] = (rest(input, ider["rest_bolig"][0]) if k == REST_BOLIG
+                                           else input[f"bolig_{k}"]()) / 100
+        p["oppvarming"] = {k: (rest(input, ider["rest_oppv"][0]) if k == REST_OPPV_HUS else input[f"oppv_{k}"]()) / 100
+                           for k in p["oppvarming"]}
         p["varmtvann"]["liter_per_person_dogn"] = input.liter()
+        p["varmtvann"]["andel_varmepumpebereder"] = input.vpb() / 100
         p["el_spesifikt"]["kWh_per_bolig_aar"] = input.el_spes()
         p["solceller"]["andel_boliger"] = input.sol() / 100
         return p
@@ -132,6 +146,7 @@ class Husholdninger(Sektor):
 # Tjenesteyting og turisme
 # ===========================================================================
 
+REST_OPPV_TJ = "direkte_elektrisk"
 NAVN_OPPV_TJ = {"fjernvarme": "Fjernvarme (%)", "varmepumpe": "Varmepumpe (%)",
                 "direkte_elektrisk": "Direkte elektrisk (%)"}
 
@@ -159,8 +174,8 @@ class Tjenesteyting(Sektor):
             ]),
             ("Oppvarming", [
                 *[_skyv(f"oppv_{k}", NAVN_OPPV_TJ[k], 0, 100, round(100 * v))
-                  for k, v in p["oppvarming"].items()],
-                ui.output_ui("sum_oppv"),
+                  for k, v in p["oppvarming"].items() if k != REST_OPPV_TJ],
+                ui.output_ui("rest_oppv"),
             ]),
             ("Solceller på flate tak", [
                 _skyv("sol", "Bygg med solceller (%)", 0, 100,
@@ -168,8 +183,9 @@ class Tjenesteyting(Sektor):
             ]),
         ]
 
-    def summer(self):
-        return {"sum_oppv": lambda i: [i[f"oppv_{k}"]() for k in self.basis["oppvarming"]]}
+    def andeler(self):
+        return {"rest_oppv": ([f"oppv_{k}" for k in self.basis["oppvarming"] if k != REST_OPPV_TJ],
+                              "Direkte elektrisk")}
 
     def tilbakestill(self, input):
         p = self.basis
@@ -178,7 +194,8 @@ class Tjenesteyting(Sektor):
             ui.update_slider(f"areal_{k}", value=b["m2_per_innbygger"])
         ui.update_slider("gjestedogn", value=p["turisme"]["gjestedogn_per_aar"] / 1e6)
         for k, v in p["oppvarming"].items():
-            ui.update_slider(f"oppv_{k}", value=round(100 * v))
+            if k != REST_OPPV_TJ:
+                ui.update_slider(f"oppv_{k}", value=round(100 * v))
         ui.update_slider("sol", value=round(100 * p["solceller"]["andel_bygg"]))
 
     def parametre(self, input):
@@ -187,7 +204,9 @@ class Tjenesteyting(Sektor):
         p["turisme"]["gjestedogn_per_aar"] = input.gjestedogn() * 1e6
         for k in self._bygg():
             p["byggtyper"][k]["m2_per_innbygger"] = input[f"areal_{k}"]()
-        p["oppvarming"] = {k: input[f"oppv_{k}"]() / 100 for k in p["oppvarming"]}
+        ider = self.andeler()["rest_oppv"][0]
+        p["oppvarming"] = {k: (rest(input, ider) if k == REST_OPPV_TJ else input[f"oppv_{k}"]()) / 100
+                           for k in p["oppvarming"]}
         p["solceller"]["andel_bygg"] = input.sol() / 100
         return p
 

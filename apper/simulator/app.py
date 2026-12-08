@@ -23,9 +23,10 @@ if not (_her / "energia").exists():
 from energia import produksjon, scenario
 from felles import koble_skyvere, lag_app
 from forbruk import Husholdninger, Industri, Samlet, Tjenesteyting, Transport
-from system import FORBRUKSSEKTORER, ForbrukIEnergia, Kraftsystem, Marked, Oversikt, koble_kraftverk
+from system import (FORBRUKSSEKTORER, Fjernvarme, ForbrukIEnergia, Kraftsystem, Marked, Oversikt, koble_fjernvarme,
+                    koble_kraftverk)
 from teknologi import Kostnader, Teknologi
-from varme import Termisk, Varmepumper
+from varme import Oppvarming, Termisk, Varmepumper
 
 SCEN = scenario.last_scenario()
 PROD = produksjon.fra_scenario(SCEN)
@@ -75,11 +76,18 @@ SYSTEM = Kraftsystem(FORBRUK_I_ENERGIA)
 MARKED = Marked(SYSTEM)
 OVERSIKT = Oversikt(SYSTEM)
 
+# --- Varme -----------------------------------------------------------------
+OPPVARMING = Oppvarming()
+FJERNVARME = Fjernvarme(SYSTEM)
+VARMEPUMPER = Varmepumper()
+
 MENY = [
     ("oversikt", "Energia i dag", OVERSIKT),
     ("Forbruk", [(k, navn, sek) for k, (navn, sek) in FORBRUK.items()]
      + [("samlet", "Samlet forbruk", SAMLET)]),
-    ("Varme", [("varmepumper", "Varmepumper", Varmepumper()),
+    ("Varme", [("oppvarming", "Oppvarming og varmtvann", OPPVARMING),
+               ("fjernvarme", "Fjernvarme og spillvarme", FJERNVARME),
+               ("varmepumper", "Varmepumper", VARMEPUMPER),
                ("varmekraftverk", "Varmekraftverk", Termisk())]),
     ("Kraftverk", [(n, PROD[n]["kortnavn"], KRAFTVERK[n]) for n in FORNYBAR + TERMISK]
      + [("kostnader", "Sammenlign kostnader", KOSTNADER)]),
@@ -96,6 +104,9 @@ def _koble(inputs, session):
     MARKED.system_input = inputs["system"]
     OVERSIKT.system_input = inputs["system"]
     koble_kraftverk(SYSTEM, KRAFTVERK, inputs)
+    koble_fjernvarme(SYSTEM, FJERNVARME, inputs)
+    OPPVARMING.andre = {k: faner[k] for k in ("husholdninger", "tjenesteyting")}
+    VARMEPUMPER.husholdninger = faner["husholdninger"]
 
 
 app = lag_app("Energia – energisystemsimulator", MENY, _koble)

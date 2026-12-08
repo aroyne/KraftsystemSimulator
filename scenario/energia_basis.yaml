@@ -75,6 +75,10 @@ husholdninger:
     innlopsvann_snitt_C: 8       # kaldtvannet varierer gjennom året
     innlopsvann_amplitude_C: 3   # kaldest i februar/mars, varmest i august/september
     beredertap_kWh_per_dogn: 1.0 # varmetap fra tanken, per bereder
+    # Bereder med varmepumpe: henter varme fra lufta i kjelleren eller boden.
+    # COP = 0,35 × Carnot(15 °C → 55 °C) ≈ 2,9
+    andel_varmepumpebereder: 0.0 # andel av de elektriske berederne
+    varmepumpebereder: {kildetemperatur_C: 15, turtemperatur_C: 55, carnot_andel: 0.35}
 
   # --- El-spesifikt forbruk (lys, hvitevarer, elektronikk, matlaging) -------
   el_spesifikt:
