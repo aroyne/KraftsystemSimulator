@@ -112,10 +112,10 @@ class Husholdninger(Sektor):
 
     def plott(self, aar):
         return {
-            "Varighetskurve": lambda r, f: plott.varighetskurve(r, f),
+            "Per måned": lambda r, f: plott.maanedlig(r),
             "Kaldeste uke": lambda r, f: plott.kaldeste_uke(r),
             "Sommeruke": lambda r, f: plott.sommeruke(r),
-            "Per måned": lambda r, f: plott.maanedlig(r),
+            "Varighetskurve": lambda r, f: plott.varighetskurve(r, f),
             "Mot temperatur": lambda r, f: plott.mot_temperatur(r),
             "Solceller": lambda r, f: plott.solceller_husholdning(r),
         }
@@ -210,10 +210,10 @@ class Tjenesteyting(Sektor):
     def plott(self, aar):
         S = plott.STABEL_TJENESTEYTING
         return {
-            "Varighetskurve": lambda r, f: plott.varighetskurve(r, f),
+            "Per måned": lambda r, f: plott.maanedlig(r, S),
             "Kaldeste uke": lambda r, f: plott.kaldeste_uke(r, S),
             "Sommeruke": lambda r, f: plott.sommeruke(r, S),
-            "Per måned": lambda r, f: plott.maanedlig(r, S),
+            "Varighetskurve": lambda r, f: plott.varighetskurve(r, f),
             "Per byggtype": lambda r, f: plott.per_kategori(
                 {n: r[f"el_{k}_MW"].sum() / 1000 for k, n in r.attrs["byggnavn"].items()},
                 "Strømforbruk per byggtype"),

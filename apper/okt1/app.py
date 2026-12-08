@@ -109,9 +109,9 @@ class Samlet(Sektor):
     def plott(self, aar):
         S = plott.stabel_sektorer
         return {
+            "Per måned": lambda r, f: plott.maanedlig(r, S(r)),
             "Kaldeste uke": lambda r, f: plott.kaldeste_uke(r, S(r)),
             "Sommeruke": lambda r, f: plott.sommeruke(r, S(r)),
-            "Per måned": lambda r, f: plott.maanedlig(r, S(r)),
             "Varighetskurve": lambda r, f: plott.varighetskurve(r, f),
             "Sektorer og topplast": lambda r, f: plott.topplast_bidrag(r),
         }
