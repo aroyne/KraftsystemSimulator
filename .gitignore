@@ -20,3 +20,6 @@ utdata/
 
 # Ferdigbygde nettapper (python apper/bygg.py)
 bygg/
+
+# Original solcelleøvelse (rådata med serienumre)
+solceller_ovelse/

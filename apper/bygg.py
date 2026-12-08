@@ -7,6 +7,7 @@ Resultatet i bygg/ kan legges rett ut på GitHub Pages: det trengs ingen server.
 app.py kopieres sammen med de felles modulene i apper/, modellen (energia/), værdataene (data/),
 scenarioet (scenario/) og teksten «Slik regner modellen» (tekst/) inn i en midlertidig mappe,
 som Shinylive pakker. Appen havner øverst i bygg/, så den blir forsiden på nettstedet.
+Små apper ved siden av (solceller/) havner i undermapper, f.eks. bygg/solceller/.
 """
 
 import argparse
@@ -19,6 +20,8 @@ from pathlib import Path
 ROT = Path(__file__).resolve().parent.parent
 APP = "simulator"
 UTMAPPE = ROT / "bygg"
+# Små apper ved siden av Energia: (mappe i apper/, undermappe i bygg/)
+SMAA_APPER = [("solceller", "solceller")]
 
 # Notebookpanelene bruker ipywidgets og trengs ikke i nettappene.
 UTELAT = shutil.ignore_patterns("__pycache__", "*.pyc", "paneler.py")
@@ -48,6 +51,27 @@ def pakk_app(navn, tmp):
     return mappe
 
 
+def pakk_liten_app(navn, tmp):
+    """En liten app som ikke trenger Energia-modellen: bare grafikk.py, sin egen modul i energia/,
+    teksten og dataene i data/<navn>/."""
+    mappe = tmp / navn
+    if mappe.exists():
+        shutil.rmtree(mappe)
+    mappe.mkdir(parents=True)
+    shutil.copy(ROT / "apper" / navn / "app.py", mappe / "app.py")
+    shutil.copy(ROT / "apper" / "grafikk.py", mappe / "grafikk.py")
+    (mappe / "energia").mkdir()
+    for fil in ("__init__.py", "solmodell.py"):
+        shutil.copy(ROT / "energia" / fil, mappe / "energia" / fil)
+    (mappe / "tekst").mkdir()
+    for fil in (ROT / "tekst").glob("solcelleovelse*.md"):
+        shutil.copy(fil, mappe / "tekst" / fil.name)
+    shutil.copytree(ROT / "data" / navn, mappe / "data" / navn, ignore=shutil.ignore_patterns("forbered.py"))
+    (mappe / "requirements.txt").write_text("numpy\npandas\nmatplotlib\nmarkdown-it-py\n")
+    shutil.copy(ROT / "LICENSE", mappe / "LICENSE")
+    return mappe
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--vis", action="store_true", help="start en lokal webserver etterpå")
@@ -59,6 +83,9 @@ def main():
         shutil.rmtree(UTMAPPE)   # ingen rester fra tidligere bygg
     mappe = pakk_app(APP, tmp)
     subprocess.run([str(shinylive), "export", str(mappe), str(UTMAPPE)], check=True)
+    for navn, undermappe in SMAA_APPER:
+        mappe = pakk_liten_app(navn, tmp)
+        subprocess.run([str(shinylive), "export", str(mappe), str(UTMAPPE), "--subdir", undermappe], check=True)
     shutil.rmtree(tmp)
     print(f"\nFerdig: {UTMAPPE}")
 

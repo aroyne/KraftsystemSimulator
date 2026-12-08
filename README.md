@@ -12,6 +12,9 @@ som CSV-fil. Seminaroppgavene ligger på emnesiden.
 **Nettappen** (kjører Python i nettleseren; første oppstart tar litt tid):
 [Energia – energisystemsimulator](https://aroyne.github.io/KraftsystemSimulator/)
 
+**Solceller på taket** (egen liten app til solcelleøvelsen, uten programmering):
+[Solceller på taket](https://aroyne.github.io/KraftsystemSimulator/solceller/)
+
 **Notebookene uten installasjon:**
 [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aroyne/KraftsystemSimulator/main?urlpath=lab/tree/notebooks/1_forbruk.ipynb)
 (oppstarten tar 1–2 minutter; endringer lagres ikke)
@@ -25,9 +28,9 @@ som CSV-fil. Seminaroppgavene ligger på emnesiden.
 | `energia/sektorer/` | Forbruk: husholdninger, tjenesteyting, industri, transport, fjernvarme |
 | `energia/produksjon/` | Produksjon: vann, vind, sol, kjernekraft, termisk (kull/gass) |
 | `scenario/` | Forutsetningene for Energia (lesbare YAML-filer) |
-| `data/` | Værdata fra Meteorologisk institutt |
+| `data/` | Værdata fra Meteorologisk institutt; `data/solceller/` har dataene til solcelleappen |
 | `verktoy/` | Hjelpeskript, bl.a. nedlasting av værdata |
-| `apper/` | Nettappen (Shiny for Python) som kjører i nettleseren via Shinylive |
+| `apper/` | Nettappene (Shiny for Python) som kjører i nettleseren via Shinylive: Energia (`apper/simulator/`) og Solceller på taket (`apper/solceller/`) |
 | `tekst/` | «Slik regner modellen»: forklaringene som vises i appen (markdown) |
 
 ## Kom i gang (lokalt)
@@ -43,6 +46,9 @@ jupyter lab
 ```bash
 python apper/bygg.py --vis    # bygger til bygg/ og åpner en lokal webserver
 ```
+
+Energia havner øverst i `bygg/`, solcelleappen i `bygg/solceller/`. Lokalt uten bygging:
+`shiny run apper/simulator/app.py` eller `shiny run apper/solceller/app.py`.
 
 Ved hver push til `main` bygges appen og legges ut på GitHub Pages
 (`.github/workflows/pages.yml`). Bare de ferdigbygde filene publiseres der.
