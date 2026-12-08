@@ -2,19 +2,15 @@
 
 Simulatorverktøy for FYS1030 (Fysikk og energiressurser) ved Universitetet i Oslo.
 
-Verktøyet lar studentene generere syntetiske data for kraftforbruk og -produksjon
-med timesoppløsning for et typisk år på den fiktive øya **Energia**. Hver sektor
-har sin egen notebook med knapper for å endre forutsetninger, plott av resultatene
-og nedlasting av data som CSV-fil.
+Simulatoren regner ut energisystemet på den fiktive øya **Energia** time for time
+gjennom et år: forbruk, varme, kraftverk, kraftsystem og kraftmarked. Studentene
+endrer forutsetningene med knapper, ser resultatene i plott og kan laste ned data
+som CSV-fil. Seminaroppgavene ligger på emnesiden.
 
 > Under utvikling.
 
-**Nettapper** (kjører Python i nettleseren; første oppstart tar litt tid):
-[økt 1: forbruk](https://aroyne.github.io/KraftsystemSimulator/apper/okt1/) ·
-[økt 2: varme og transport](https://aroyne.github.io/KraftsystemSimulator/apper/okt2/) ·
-[økt 3: fornybar kraft](https://aroyne.github.io/KraftsystemSimulator/apper/okt3/) ·
-[økt 4a: kjernekraft og fossil kraft](https://aroyne.github.io/KraftsystemSimulator/apper/okt4a/) ·
-[økt 4b: kraftsystem og kraftmarked](https://aroyne.github.io/KraftsystemSimulator/apper/okt4b/)
+**Nettappen** (kjører Python i nettleseren; første oppstart tar litt tid):
+[Energia – energisystemsimulator](https://aroyne.github.io/KraftsystemSimulator/)
 
 **Notebookene uten installasjon:**
 [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aroyne/KraftsystemSimulator/main?urlpath=lab/tree/notebooks/1_forbruk.ipynb)
@@ -31,7 +27,8 @@ og nedlasting av data som CSV-fil.
 | `scenario/` | Forutsetningene for Energia (lesbare YAML-filer) |
 | `data/` | Værdata fra Meteorologisk institutt |
 | `verktoy/` | Hjelpeskript, bl.a. nedlasting av værdata |
-| `apper/` | Nettapper (Shiny for Python) som kjører i nettleseren via Shinylive |
+| `apper/` | Nettappen (Shiny for Python) som kjører i nettleseren via Shinylive |
+| `tekst/` | «Slik regner modellen»: forklaringene som vises i appen (markdown) |
 
 ## Kom i gang (lokalt)
 
@@ -41,13 +38,13 @@ conda activate energia
 jupyter lab
 ```
 
-## Nettappene
+## Nettappen
 
 ```bash
 python apper/bygg.py --vis    # bygger til bygg/ og åpner en lokal webserver
 ```
 
-Ved hver push til `main` bygges appene og legges ut på GitHub Pages
+Ved hver push til `main` bygges appen og legges ut på GitHub Pages
 (`.github/workflows/pages.yml`). Bare de ferdigbygde filene publiseres der.
 
 ## Værdata

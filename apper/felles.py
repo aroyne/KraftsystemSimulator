@@ -1,15 +1,13 @@
-"""Felles byggeklosser for nettappene (Shiny for Python).
+"""Felles byggeklosser for nettappen (Shiny for Python).
 
-Hver app (apper/oktN/app.py) definerer sine sektorer som underklasser av Sektor og kaller
-lag_app(). Alt annet er felles: sidepanel med forutsetninger → «Kjør simulering» →
-nøkkeltall (med forrige kjøring) → plott → CSV, og under plottet «Slik regner modellen»,
-hentet fra notebooken for økten.
+Hver fane er en underklasse av Sektor; apper/simulator/app.py setter dem sammen med lag_app().
+Det meste er felles: sidepanel med forutsetninger → «Kjør simulering» → nøkkeltall (med
+forrige kjøring) → plott → CSV, og under plottet «Slik regner modellen», hentet fra tekst/.
 """
 
 import base64
 import html
 import io
-import json
 import re
 from pathlib import Path
 
@@ -71,15 +69,6 @@ REPO = "https://github.com/aroyne/KraftsystemSimulator"
 AAR = [str(a) for a in klima.tilgjengelige_aar()]
 STANDARDAAR = "2018" if "2018" in AAR else AAR[0]
 
-# Appene som finnes (mappe under apper/ → navn i menyen). Brukes til lenkene mellom øktene.
-OKTER = {
-    "okt1": "Økt 1: forbruk",
-    "okt2": "Økt 2: varme og transport",
-    "okt3": "Økt 3: fornybar kraft",
-    "okt4a": "Økt 4a: kjernekraft og fossil kraft",
-    "okt4b": "Økt 4b: kraftsystem og kraftmarked",
-}
-
 
 # ===========================================================================
 # Små byggeklosser
@@ -102,8 +91,8 @@ class Sektor:
     """Det som skiller sektorene. Tilsvarer underklassene av Panel i paneler.py."""
 
     oppdater_ved_visning = False   # Regnes ut på nytt hver gang fanen åpnes (samlet forbruk)
-    # «Slik regner modellen» m.m.: liste med (notebookfil, «## overskrift») eller
-    # (notebookfil, «## overskrift», begynnelsen på delavsnittets tittel) for å ta med bare noe
+    # «Slik regner modellen» m.m.: liste med filnavn i tekst/ (uten .md), eller
+    # (filnavn, begynnelsen på avsnittstittelen) for å ta med bare noen av avsnittene
     forklaring = []
 
     def kontroller(self):
@@ -122,6 +111,10 @@ class Sektor:
     def over_plott(self):
         """Ekstra kontroller rett over plottet (f.eks. valg av uke)."""
         return None
+
+    def ekstra_knapper(self):
+        """Knapper i sidepanelet under «Kjør simulering» og «Tilbakestill»."""
+        return []
 
     def under_panel(self):
         """Ekstra innhold under plottet og nøkkeltallene (f.eks. test av alle værårene)."""
@@ -167,64 +160,25 @@ class Sektor:
 
 
 # ===========================================================================
-# «Slik regner modellen»: teksten hentes fra notebookene
+# «Slik regner modellen»: teksten ligger i tekst/*.md
 # ===========================================================================
-
-# Delavsnitt som tas med (dokumentasjon). «Ting å utforske» og «Til diskusjon» hører til
-# det pedagogiske opplegget og ligger på semestersiden.
-_MED = ("Slik regner modellen", "Kolonnene i CSV-fil", "Mer om")
+# Hver fil har ett eller flere avsnitt som begynner med «## Tittel». Hvert avsnitt vises
+# som en sammenleggbar boks under plottet.
 
 
-def _notebookmappe():
+def _tekstmappe():
     her = Path(__file__).resolve().parent
-    for mappe in (her / "notebooks", her.parent / "notebooks"):   # ferdigbygd app / lokalt
+    for mappe in (her / "tekst", her.parent / "tekst"):   # ferdigbygd app / lokalt
         if mappe.exists():
             return mappe
-    raise FileNotFoundError("Finner ikke notebooks/")
+    raise FileNotFoundError("Finner ikke tekst/")
 
 
-def forklaringer(notebook, seksjon):
-    """Delavsnittene om modellen under «## seksjon» i notebooken: liste med (tittel, markdown).
-    Er «## seksjon» selv et slikt avsnitt (f.eks. «## Slik regner modellen»), tas hele med.
-
-    Et delavsnitt går til neste overskrift på samme eller høyere nivå. Ligger det under en
-    annen overskrift (f.eks. «### Avfallsforbrenning» → «#### Slik regner modellen»), får
-    tittelen den overskriften med.
-    """
-    nb = json.loads((_notebookmappe() / notebook).read_text(encoding="utf-8"))
-    linjer = []
-    for celle in nb["cells"]:
-        if celle["cell_type"] == "markdown":
-            linjer += "".join(celle["source"]).split("\n") + [""]
-    ut, i_seksjon, stabel, aktiv = [], False, {}, None
-    for linje in linjer:
-        m = re.match(r"^(#{1,6})\s+(.*)$", linje)
-        if m:
-            niva, tittel = len(m.group(1)), m.group(2).strip()
-            if aktiv is not None and niva <= aktiv[0]:
-                ut.append((aktiv[1], "\n".join(aktiv[2]).strip()))
-                aktiv = None
-            if aktiv is not None:              # underoverskrift i et avsnitt som tas med
-                aktiv[2].append(linje)
-                continue
-            if niva <= 2:
-                i_seksjon = niva == 2 and tittel == seksjon
-                stabel = {}
-                if i_seksjon and tittel.startswith(_MED):   # hele «## Slik regner modellen» o.l.
-                    aktiv = (2, tittel, [])
-                continue
-            stabel = {n: t for n, t in stabel.items() if n < niva}
-            stabel[niva] = tittel
-            if i_seksjon and aktiv is None and tittel.startswith(_MED):
-                foreldre = [stabel[n] for n in sorted(stabel) if n < niva]
-                aktiv = (niva, ": ".join([tittel] + [f.lower() for f in foreldre]), [])
-            continue
-        if aktiv is not None:
-            aktiv[2].append(linje)
-    if aktiv is not None:
-        ut.append((aktiv[1], "\n".join(aktiv[2]).strip()))
-    # Skillestreken før neste del av notebooken hører ikke med
-    return [(t, re.sub(r"\n-{3,}\s*$", "", x).strip()) for t, x in ut]
+def forklaringer(fil):
+    """Avsnittene i tekst/fil.md: liste med (tittel, markdown)."""
+    tekst = (_tekstmappe() / f"{fil}.md").read_text(encoding="utf-8")
+    deler = re.split(r"^## (.+)$", tekst, flags=re.M)
+    return [(deler[i].strip(), deler[i + 1].strip()) for i in range(1, len(deler), 2)]
 
 
 _MD = MarkdownIt("commonmark").enable("table")
@@ -248,8 +202,8 @@ def _markdown(tekst):
 def forklaring_ui(sek):
     deler = []
     for kilde in sek.forklaring:
-        notebook, seksjon, *treff = kilde
-        deler += [(t, x) for t, x in forklaringer(notebook, seksjon) if not treff or t.startswith(treff[0])]
+        fil, *treff = (kilde,) if isinstance(kilde, str) else kilde
+        deler += [(t, x) for t, x in forklaringer(fil) if not treff or t.startswith(treff[0])]
     if not deler:
         return None
     return ui.div(
@@ -265,7 +219,7 @@ def forklaring_ui(sek):
 
 
 def svg_bilde(fig, alt=""):
-    """Figuren som SVG i sin egen størrelse (som i notebookene), skalert av nettleseren.
+    """Figuren som SVG i sin egen størrelse (som i matplotlib), skalert av nettleseren.
     SVG i stedet for PNG: da tegner nettleseren selv tekst og linjer, og matplotlibs
     tegnekode i WebAssembly brukes ikke. (Safari mistet tekst og linjer med PNG.)"""
     buffer = io.BytesIO()
@@ -315,6 +269,7 @@ def panel_ui(sek: Sektor):
             ui.output_ui("melding"),
             ui.input_action_button("kjor", "Kjør simulering", class_="btn-primary"),
             ui.input_action_button("tilbake", "Tilbakestill", class_="btn-outline-secondary btn-sm"),
+            *sek.ekstra_knapper(),
             ui.div(
                 ui.download_button("csv_excel", "CSV for Excel", class_="btn-outline-primary btn-sm"),
                 ui.download_button("csv_standard", "CSV standard", class_="btn-outline-primary btn-sm"),
@@ -341,7 +296,9 @@ def panel_server(input, output, session, sek: Sektor, aktiv):
     forrige = reactive.value(None)
     feilmelding = reactive.value("")
     kjort_aar = reactive.value(int(STANDARDAAR))
-    sist_klikk = {"n": 0}
+    # Andre faner kan be om en ny kjøring ved å øke sek.utloser (f.eks. «Oppdater Energia»)
+    utloser = sek.utloser = reactive.value(0)
+    sist = {"klikk": 0, "utloser": 0}
 
     vis_summer(sek, input, output)
     sek.tilstand = {"resultat": resultat, "forrige": forrige, "kjort_aar": kjort_aar}
@@ -354,12 +311,12 @@ def panel_server(input, output, session, sek: Sektor, aktiv):
         sek.tilbakestill(input)
 
     @reactive.effect
-    @reactive.event(input.kjor, aktiv, ignore_none=False)
+    @reactive.event(input.kjor, aktiv, utloser, ignore_none=False)
     def _kjor():
-        klikk = input.kjor()
-        trykket = klikk != sist_klikk["n"]
-        sist_klikk["n"] = klikk
-        if not aktiv():
+        klikk, u = input.kjor(), utloser()
+        trykket = klikk != sist["klikk"] or u != sist["utloser"]
+        sist.update(klikk=klikk, utloser=u)
+        if not (aktiv() or u != 0 and trykket):
             return
         with reactive.isolate():
             if not (trykket or resultat() is None or sek.oppdater_ved_visning):
@@ -469,7 +426,7 @@ details.forklaring table { border-collapse: collapse; margin: 0.5rem 0 1rem 0; f
 details.forklaring th, details.forklaring td { border-bottom: 1px solid #dee2e6; padding: 3px 10px 3px 0;
   text-align: left; vertical-align: top; }
 details.forklaring .katex-display { overflow-x: auto; overflow-y: hidden; }
-/* Tabellen fra «Test alle ti værår» (økt 4b) */
+/* Tabellen fra «Test alle ti værår» (kraftsystemet) */
 table.testtabell { border-collapse: collapse; font-size: 13px; }
 table.testtabell th { vertical-align: bottom; border-bottom: 1px solid #ccc; }
 table.testtabell td, table.testtabell th { padding: 2px 8px; }
@@ -498,17 +455,6 @@ BUNNLINJE = ui.tags.footer(
     ),
     class_="text-muted small border-top mt-4 pt-2 pb-3",
 )
-
-
-def _andre_okter(denne):
-    return ui.nav_menu(
-        "Andre økter",
-        # Shinylive kjører appen i en iframe i apper/oktN/app_…/: lenkene må gå to nivåer opp
-        # og åpnes i hele vinduet (_top)
-        *[ui.nav_control(ui.a(navn, href=f"../../{mappe}/", target="_top")) for mappe, navn in OKTER.items()
-          if mappe != denne],
-        align="right",
-    )
 
 
 def koble_skyvere(grupper, inputs):
@@ -542,14 +488,26 @@ def _koble_en(fane, id, gruppe, inputs, venter):
                 ui.update_slider(f"{fane2}-{id2}", value=v)
 
 
-def lag_app(okt, tittel, sektorer, koble=None):
-    """sektorer: {nøkkel: (fanenavn, Sektor)}.
-    koble(inputs): kalles med {nøkkel: input} når serveren starter (f.eks. for samlet forbruk)."""
+def _faner(meny):
+    """Fanene i menyen som (nøkkel, navn, Sektor), også de som ligger i undermenyer."""
+    for punkt in meny:
+        if isinstance(punkt[1], list):
+            yield from punkt[1]
+        else:
+            yield punkt
+
+
+def lag_app(tittel, meny, koble=None):
+    """meny: liste med faner (nøkkel, navn, Sektor) og undermenyer (navn, [faner]).
+    koble(inputs): kalles med {nøkkel: input} når serveren starter, så fanene kan hente
+    verdier fra hverandre (f.eks. forbruket til kraftsystemet)."""
+    def fane(nokkel, navn, sek):
+        return ui.nav_panel(navn, sek.lag_ui(nokkel), value=nokkel)
+
+    punkter = [ui.nav_menu(punkt[0], *[fane(*f) for f in punkt[1]], value=punkt[0])
+               if isinstance(punkt[1], list) else fane(*punkt) for punkt in meny]
     app_ui = ui.page_navbar(
-        *[ui.nav_panel(navn, sek.lag_ui(nokkel), value=nokkel)
-          for nokkel, (navn, sek) in sektorer.items()],
-        ui.nav_spacer(),
-        _andre_okter(okt),
+        *punkter,
         id="sektor",
         title=tittel,
         header=ui.TagList(ui.tags.style(STIL), KATEX),
@@ -565,9 +523,8 @@ def lag_app(okt, tittel, sektorer, koble=None):
                 return input.sektor() == nokkel
             return aktiv
 
-        inputs = {nokkel: sek.lag_server(nokkel, er_valgt(nokkel))
-                  for nokkel, (_, sek) in sektorer.items()}
+        inputs = {nokkel: sek.lag_server(nokkel, er_valgt(nokkel)) for nokkel, _, sek in _faner(meny)}
         if koble is not None:
-            koble(inputs)
+            koble(inputs, session)
 
     return App(app_ui, server)

@@ -1,21 +1,11 @@
-"""Økt 2: Varmepumper, termisk kraft og transport – nettapp (Shiny for Python).
+"""Varme: varmepumper og varmekraftverk.
 
-Kjører lokalt med   shiny run apper/okt2/app.py
-og i nettleseren (uten server) etter   python apper/bygg.py
-
-Samme modell og plott som notebooken 2_varme_og_transport.ipynb; bare knappene er nye.
-Rammeverket (panel, nøkkeltall, plott, CSV, «Slik regner modellen») ligger i apper/felles.py.
+Begge fanene er «laber»: de viser fysikken (Carnot, COP, energiflyt, kraftvarme) for ett
+anlegg, og endrer ikke Energia. Husholdningsscenarioene i varmepumpefanen og
+fjernvarmebehovet i varmekraftverkfanen er basisløsningen.
 """
 
 import copy
-import sys
-from pathlib import Path
-
-# Lokalt ligger energia/ to mapper opp og felles.py én mappe opp;
-# i den ferdigbygde appen ligger begge ved siden av app.py.
-_her = Path(__file__).resolve().parent
-if not (_her / "energia").exists():
-    sys.path[:0] = [str(_her.parent.parent), str(_her.parent)]
 
 import numpy as np
 import pandas as pd
@@ -24,10 +14,8 @@ from shiny import reactive, ui
 from energia import plott, scenario, varmekraft, varmepumpe
 from energia.sektorer import husholdninger, tjenesteyting
 from energia.visning import endringer, tall
-from felles import Sektor, lag_app, skyv
-from forbruk import Transport
+from felles import Sektor, skyv
 
-NOTEBOOK = "2_varme_og_transport.ipynb"
 SCEN = scenario.last_scenario()
 SOL_TAK = SCEN["produksjon"]["sol_tak"]
 
@@ -52,7 +40,7 @@ def _fjernvarmebehov(aar, vaer):
 class Varmepumper(Sektor):
     """COP fra Carnot gjennom året, og hva varmepumper betyr for Energias strømforbruk."""
 
-    forklaring = [(NOTEBOOK, "Varmepumper"), (NOTEBOOK, "Transport", "Kolonnene")]
+    forklaring = ["varmepumper", ("transport", "Kolonnene")]
     basis = SCEN["varmepumper"]
     STANDARD = "luft_luft"
     SCENARIER = {
@@ -146,14 +134,14 @@ class Varmepumper(Sektor):
 
 
 # ===========================================================================
-# Termisk kraft
+# Varmekraftverk
 # ===========================================================================
 
 
 class Termisk(Sektor):
     """Carnot, energiflyt og kraftvarme for varmekraftverk."""
 
-    forklaring = [(NOTEBOOK, "Termisk kraft"), (NOTEBOOK, "Transport", "Kolonnene")]
+    forklaring = ["varmekraftverk", ("transport", "Kolonnene")]
     basis = SCEN["termisk"]
     STANDARD = "kullkraft"
     DRIFT = {"kondens": "Kondenskraft (bare strøm)", "kraftvarme": "Kraftvarme (strøm og fjernvarme)"}
@@ -287,16 +275,3 @@ class Termisk(Sektor):
 
     def filnavn(self, input):
         return f"varmekraft_{input.type()}_{'kraftvarme' if self._kraftvarme(input) else 'kondens'}_{input.aar()}"
-
-
-# ===========================================================================
-# Appen
-# ===========================================================================
-
-SEKTORER = {
-    "varmepumper": ("Varmepumper", Varmepumper()),
-    "termisk": ("Termisk kraft", Termisk()),
-    "transport": ("Transport", Transport()),
-}
-
-app = lag_app("okt2", "Energia – økt 2: varme og transport", SEKTORER)

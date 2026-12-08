@@ -1,12 +1,12 @@
-# Bygger nettappene (apper/) til statiske filer og legger dem ut på GitHub Pages.
+# Bygger nettappen (apper/) til statiske filer og legger dem ut på GitHub Pages.
 # Bare den ferdigbygde mappen bygg/ publiseres på Pages; resten av repoet ligger på GitHub.
 # Krever at Pages er slått på med «Source: GitHub Actions» (Settings → Pages).
-name: Nettapper til GitHub Pages
+name: Nettapp til GitHub Pages
 
 on:
   push:
     branches: [main]
-    paths: ["apper/**", "energia/**", "scenario/**", "data/**", "LICENSE", ".github/workflows/pages.yml"]
+    paths: ["apper/**", "energia/**", "scenario/**", "data/**", "tekst/**", "LICENSE", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.pages.outputs.page_url }}apper/okt1/
+      url: ${{ steps.pages.outputs.page_url }}
     steps:
       - id: pages
         uses: actions/deploy-pages@v4

@@ -1,211 +1,73 @@
-"""Økt 4b: Energia som eget kraftsystem, og kraftmarkedet – nettapp (Shiny for Python).
+"""Energia som helhet: oversikten («Energia i dag»), kraftsystemet og kraftmarkedet.
 
-Kjører lokalt med   shiny run apper/okt4b/app.py
-og i nettleseren (uten server) etter   python apper/bygg.py
+  - Energia i dag: nøkkeltall og plott for hele energisystemet, fra siste kjøring av kraftsystemet
+  - Eget kraftsystem: kraftverk, lagre og fjernvarme; markedet styrer driften time for time
+  - Kraftmarked: prisene fra siste kjøring, og merit order for én time
 
-Samme modell og plott som notebooken 4b_kraftsystem_og_marked.ipynb; bare knappene er nye.
-Tre faner, som i notebooken:
-  1. Forbruk: valgene fra økt 1 og 2, uten plott, med et sammendrag
-  2. Eget kraftsystem: kraftverk, lagre og fjernvarme; markedet styrer driften time for time
-  3. Kraftmarked: prisene fra siste kjøring av kraftsystemet, og merit order for én time
-Forbrukssektorene ligger i apper/forbruk.py, rammeverket i apper/felles.py.
+Forbruket kommer fra forbruksfanene (apper/forbruk.py). «Bruk i Energia» i Kraftverk-fanene
+(apper/teknologi.py) kobles hit med koble_kraftverk().
 """
 
 import asyncio
 import copy
-import sys
-from pathlib import Path
-
-# Lokalt ligger energia/ to mapper opp og de felles modulene én mappe opp;
-# i den ferdigbygde appen ligger alt ved siden av app.py.
-_her = Path(__file__).resolve().parent
-if not (_her / "energia").exists():
-    sys.path[:0] = [str(_her.parent.parent), str(_her.parent)]
 
 import pandas as pd
 from shiny import module, reactive, render, ui
 
 from energia import eksport, klima, kraftsystem, plott, scenario
 from energia.visning import endringer, metadata, tabell_html, tall
-from felles import Sektor, forklaring_ui, lag_app, skyv, svg_bilde, vis_summer
-from forbruk import Husholdninger, Industri, Tjenesteyting, Transport
+from felles import Sektor, forklaring_ui, skyv, svg_bilde
+from teknologi import KONTROLLER
 
-NOTEBOOK = "4b_kraftsystem_og_marked.ipynb"
 SCEN = scenario.last_scenario()
-CSV = (NOTEBOOK, "Til diskusjon", "Kolonnene")
+PROD = SCEN["produksjon"]
 
 GRAA = "color:#52514e;font-size:0.92em"
 SVAK = "color:#9a9893;font-size:0.92em"
 
 
 # ===========================================================================
-# 1. Forbruk
+# Forbruket på Energia
 # ===========================================================================
 
-SEKTORER_FORBRUK = {
-    "husholdninger": ("Husholdninger: boliger, oppvarming, solceller på tak", Husholdninger()),
-    "tjenesteyting": ("Tjenesteyting og turisme", Tjenesteyting()),
-    "industri": ("Industri", Industri()),
-    "transport": ("Transport", Transport(med_lading=False)),
-}
+FORBRUKSSEKTORER = ("husholdninger", "tjenesteyting", "industri", "transport")
 
 
-@module.ui
-def sektor_ui(sek: Sektor):
-    """Kontrollene for én sektor, i kolonner (gruppene fra økt 1 og 2 som overskrifter)."""
-    # CSS-kolonner (ikke rutenett): gruppene flyter etter hverandre uten at korte
-    # grupper strekkes til samme høyde som den lengste.
-    grupper = [ui.div(ui.tags.h6(tittel, class_="mt-1") if tittel else None, *elementer,
-                      style="break-inside: avoid; padding-bottom: 0.5rem;")
-               for tittel, elementer in sek.kontroller()]
-    return ui.div(*grupper, style="columns: 280px; column-gap: 2rem;")
-
-
-@module.server
-def sektor_server(input, output, session, sek: Sektor, tilbake):
-    vis_summer(sek, input, output)
-    sek.server(input)
-
-    @reactive.effect
-    @reactive.event(tilbake, ignore_init=True)
-    def _tilbakestill():
-        sek.tilbakestill(input)
-
-    return input
-
-
-class Forbruk(Sektor):
-    """Alle forbruksvalgene samlet, uten plott. Plottene finnes i økt 1 og 2."""
+class ForbrukIEnergia:
+    """Forbruket slik det er stilt inn i forbruksfanene."""
 
     def __init__(self):
-        self.inputs = {}   # sektor → input; fylles inn av serveren
-
-    def lag_ui(self, id):
-        return forbruk_ui(id, self)
-
-    def lag_server(self, id, aktiv):
-        return forbruk_server(id, self, aktiv)
-
-    def plott(self, aar):
-        return {}
+        self.faner = {}   # sektor → (Sektor, input); fylles inn av serveren
 
     def parametre(self):
-        """Forbruksforutsetningene slik de er stilt inn: {sektor: parametre}."""
-        return {k: sek.parametre(self.inputs[k]) for k, (_, sek) in SEKTORER_FORBRUK.items()}
-
-    @staticmethod
-    def basis():
-        return {k: copy.deepcopy(SCEN[k]) for k in SEKTORER_FORBRUK}
+        return {k: sek.parametre(inp) for k, (sek, inp) in self.faner.items()}
 
     def endringer(self):
         ut = []
-        for k, (_, sek) in SEKTORER_FORBRUK.items():
-            ut += sek.endringer(self.inputs[k])
+        for sek, inp in self.faner.values():
+            ut += sek.endringer(inp)
         return ut
 
     def gyldig(self):
-        for k, (_, sek) in SEKTORER_FORBRUK.items():
-            feil = sek.gyldig(self.inputs[k])
+        for sek, inp in self.faner.values():
+            feil = sek.gyldig(inp)
             if feil:
                 return f"Forbruk: {feil}"
         return None
 
-    @staticmethod
-    def sammendrag(fp):
-        fb = kraftsystem.forbruk(SCEN, fp, klima.hent_vaeraar(2018), fp["transport"]["personbiler"]["lading"])
-        sektorer = {"husholdninger": "husholdninger", "tjenesteyting": "tjenesteyting og turisme",
-                    "industri": "industri", "transport": "transport"}
-        total = sum(fb[f"el_{k}_MW"] for k in sektorer)
-        t = {"Strømforbruk (GWh/år)": total.sum() / 1000}
-        for k, navn in sektorer.items():
-            t[f"  – {navn} (GWh)"] = fb[f"el_{k}_MW"].sum() / 1000
-        t.update({
-            "Høyeste forbruk, topplast (MW)": total.max(),
-            "Laveste forbruk (MW)": total.min(),
-            "Fjernvarmebehov (GWh)": fb["fjernvarmebehov_MW"].sum() / 1000,
-            "Fjernvarme, høyeste behov (MW)": fb["fjernvarmebehov_MW"].max(),
-            "Solceller på tak (MWp)": fb.attrs["sol_tak_MWp"],
-            "Solproduksjon på tak (GWh)": fb["sol_tak_MW"].sum() / 1000,
-        })
-        return t
-
-
-@module.ui
-def forbruk_ui(sek: Forbruk):
-    deler = [ui.accordion_panel(tittel, sektor_ui(k, s), value=k) for k, (tittel, s) in SEKTORER_FORBRUK.items()]
-    return ui.div(
-        ui.HTML(
-            "<p>Her velger du forbruket på Energia: de samme valgene som i økt 1 og 2, men uten plott. "
-            "Åpne en sektor for å endre den. Trykk <b>Vis sammendrag</b> for å se hva valgene gir, og gå så "
-            "til <b>2. Eget kraftsystem</b>.</p>"
-            "<p class='text-muted small'>Plottene og forklaringen av hvordan forbruket regnes ut, finner du i "
-            "<a href='../../okt1/' target='_top'>økt 1</a> og <a href='../../okt2/' target='_top'>økt 2</a>.</p>"),
-        ui.accordion(*deler, id="sektorer", open="husholdninger", multiple=False),
-        ui.div(
-            ui.input_action_button("vis", "Vis sammendrag", class_="btn-primary"),
-            ui.input_action_button("tilbake", "Tilbakestill alt", class_="btn-outline-secondary"),
-            class_="d-flex gap-2 my-3",
-        ),
-        ui.output_ui("melding"),
-        ui.tags.h5("Sammendrag"),
-        ui.div(ui.output_ui("sammendrag"), class_="nokkeltall", style="max-width:640px"),
-        class_="p-3", style="max-width:1200px",
-    )
-
-
-@module.server
-def forbruk_server(input, output, session, sek: Forbruk, aktiv):
-    sek.inputs = {k: sektor_server(k, s, input.tilbake) for k, (_, s) in SEKTORER_FORBRUK.items()}
-    na, fo = reactive.value(None), reactive.value(None)
-    feilmelding = reactive.value("")
-
-    def vis(fp):
-        t = Forbruk.sammendrag(fp)
-        fo.set(na())
-        na.set(t)
-
-    @reactive.effect
-    @reactive.event(aktiv)
-    def _forste_gang():
-        if aktiv() and na() is None:
-            with reactive.isolate():
-                vis(sek.parametre())
-
-    @reactive.effect
-    @reactive.event(input.vis)
-    def _vis():
-        feil = sek.gyldig()
-        feilmelding.set(feil or "")
-        if not feil:
-            vis(sek.parametre())
-
-    @reactive.effect
-    @reactive.event(input.tilbake)
-    def _tilbake():
-        # Skyveknappene flyttes først etter denne runden, så sammendraget regnes med basis direkte
-        feilmelding.set("")
-        vis(Forbruk.basis())
-
-    @render.ui
-    def melding():
-        if feilmelding():
-            return ui.p(ui.strong(feilmelding()), style="color:#b54708")
-
-    @render.ui
-    def sammendrag():
-        if na() is None:
-            return ui.p("Regner ut …", class_="text-muted")
-        return ui.HTML(tabell_html(
-            na(), fo() or {}, "Værår 2018. Strømmen til fjernvarme (varmepumper, elkjel) og fleksibel lading "
-            "kommer i tillegg; den bestemmes av kraftsystemet du bygger."))
-
 
 # ===========================================================================
-# 2. Eget kraftsystem
+# Eget kraftsystem
 # ===========================================================================
 
 BASISVALG = kraftsystem.standardvalg(SCEN)
-BASIS_LADING = SCEN["transport"]["personbiler"]["lading"]
+INGEN = kraftsystem.ingen_kraftverk(SCEN)
+# Ustyrt lading og nattlading velges under Forbruk → Transport; her kan markedet styre ladingen
+LADING = {"transport": "Som valgt under Forbruk → Transport",
+          **{k: kraftsystem.LADING[k] for k in sorted(kraftsystem.FLEKSIBEL_LADING)}}
+BASIS_LADING = "transport"
+# Beholdes når alle kraftverkene fjernes
+PRISER = ("co2_pris", "gasspris", "kullpris", "vannverdi")
 
 # Skyveknapper: (valg, tekst, min, maks, steg). Med «%» til slutt vises andelen i prosent.
 SKYV = {
@@ -218,15 +80,15 @@ SKYV = {
     "vind_land_MW": ("Vind på land (MW)", 0, 3000, 10),
     "havvind_MW": ("Havvind (MW)", 0, 3000, 10),
     "sol_MW": ("Solpark (MWp)", 0, 3000, 10),
-    "elvekraft_MW": ("Elvekraft (MW)", 0, 500, 5),
-    "vannkraft_MW": ("Turbineffekt (MW)", 0, 3000, 10),
-    "nedborfelt_km2": ("Nedbørfelt (km²)", 100, 5000, 50),
+    "elvekraft_MW": ("Elvekraft (MW)", 0, 1000, 5),
+    "vannkraft_MW": ("Turbineffekt (MW)", 0, 6000, 10),
+    "nedborfelt_km2": ("Nedbørfelt (km²)", 100, 15000, 50),
     "magasin_andel": ("Magasin (andel av årstilsig)", 0, 1.5, 0.05),
     "vannverdi": ("Vannverdi, normal fylling (NOK/kWh)", 0, 3, 0.05),
-    "kjernekraft_antall": ("Antall reaktorer", 0, 6, 1),
-    "kullkraft_MW": ("Kullkraft (MW)", 0, 2000, 10),
-    "gasskraft_MW": ("Gasskraft (MW)", 0, 2000, 10),
-    "gassturbin_MW": ("Gassturbin, reserve (MW)", 0, 2000, 10),
+    "kjernekraft_antall": ("Antall reaktorer", 0, 8, 1),
+    "kullkraft_MW": ("Kullkraft (MW)", 0, 3000, 10),
+    "gasskraft_MW": ("Gasskraft (MW)", 0, 3000, 10),
+    "gassturbin_MW": ("Gassturbin, reserve (MW)", 0, 3000, 10),
     "avfall_andel": ("Avfall som brennes, kraftvarme (%)", 0, 100, 5, "%"),
     "co2_pris": ("CO₂-pris (NOK/tonn)", 0, 3000, 50),
     "gasspris": ("Gasspris (NOK/kWh brensel)", 0, 2, 0.01),
@@ -260,18 +122,22 @@ def _avkryss(navn):
 
 
 class Kraftsystem(Sektor):
-    """Studentene bygger kraftsystemet. Markedet styrer driften time for time."""
+    """Kraftverk, lagre og fjernvarmeanlegg på Energia. Markedet styrer driften time for time.
 
-    forklaring = [(NOTEBOOK, "Eget kraftsystem"), CSV]
+    Utgangspunktet er Energia i dag (basis_kraftverk i scenarioet). Forbruket kommer fra
+    forbruksfanene, og «Bruk i Energia» i Kraftverk-fanene setter kraftverk inn her."""
 
-    def __init__(self, forbruk: Forbruk):
+    forklaring = ["kraftsystem", "kraftsystem_csv"]
+
+    def __init__(self, forbruk):
         self.forbruk = forbruk
 
     def kontroller(self):
         return [
-            (None, [ui.output_ui("forbruk_info")]),
+            (None, [ui.output_ui("forbruk_info"), ui.output_ui("teknologi_info"),
+                    ui.input_action_button("tom", "Fjern alle kraftverk", class_="btn-outline-danger btn-sm")]),
             ("Elbiler og ammoniakk", [
-                ui.input_select("lading", "Lading av elbiler", kraftsystem.LADING, selected=BASIS_LADING),
+                ui.input_select("lading", "Lading av elbiler", LADING, selected=BASIS_LADING),
                 ui.panel_conditional("input.lading === 'v2g'", _skyv("andel_v2g"), _skyv("laveste_v2g")),
                 ui.output_ui("nh3_info"),
                 _skyv("ammoniakk_fleks"), _skyv("hydrogenlager_dogn"),
@@ -303,6 +169,7 @@ class Kraftsystem(Sektor):
         for navn in AVKRYSS:
             ui.update_checkbox(navn, value=BASISVALG[navn])
         ui.update_select("uke", selected="0")
+        self.teknologi.set({})
 
     def valg(self, input):
         v = dict(BASISVALG)
@@ -310,7 +177,9 @@ class Kraftsystem(Sektor):
             v[navn] = input[navn]() / 100 if _prosent(navn) else input[navn]()
         for navn in AVKRYSS:
             v[navn] = input[navn]()
-        v.update(lading=input.lading(), kjernekraft_type=input.kjernekraft_type())
+        lading = input.lading()
+        v.update(lading=None if lading == "transport" else lading, kjernekraft_type=input.kjernekraft_type(),
+                 teknologi=copy.deepcopy(self.teknologi()))
         return v
 
     def parametre(self, input):
@@ -321,20 +190,22 @@ class Kraftsystem(Sektor):
 
     def beregn(self, input, vaer):
         fp = self.forbruk.parametre()
-        res = kraftsystem.simuler(SCEN, fp, self.valg(input), vaer, kurver=True)
+        valg = self.valg(input)
+        res = kraftsystem.simuler(SCEN, fp, valg, vaer, kurver=True)
         res.attrs["forbruk"] = fp
+        res.attrs["valg"] = valg
         return res
 
     def nokkeltall(self, res, aar):
         return kraftsystem.nokkeltall_system(res)
 
-    def info(self, res, aar):
+    def info(self, res, aar, med_test=True):
         timer = int((res["mangel_MW"] > 0.01).sum())
         if not res.attrs["oversikt"]:
             return ("Øya har ingen kraftverk ennå. Bygg kraftverk med skyveknappene, og trykk "
                     "<b>Kjør simulering</b>.")
-        dom = (f"<b style='color:#1a7f37'>Ingen mangel på kraft i {aar}.</b> Test også de andre "
-               "værårene (knappen under)." if timer == 0 else
+        test = " Test også de andre værårene (knappen under)." if med_test else ""
+        dom = (f"<b style='color:#1a7f37'>Ingen mangel på kraft i {aar}.</b>{test}" if timer == 0 else
                f"<b style='color:#b54708'>Mangel på kraft i {timer} timer i {aar}.</b>")
         vm = int((res["varme_mangel_MW"] > 0.01).sum())
         if res["fjernvarmebehov_MW"].sum() > 1:
@@ -369,11 +240,10 @@ class Kraftsystem(Sektor):
         }
 
     def endringer(self, input):
-        basis = dict(BASISVALG, lading=BASIS_LADING)
-        return endringer(self.valg(input), basis, "kraftsystem") + self.forbruk.endringer()
+        return endringer(self.valg(input), BASISVALG, "kraftsystem") + self.forbruk.endringer()
 
     def beskrivelse(self):
-        return "eget kraftsystem (økt 4b)"
+        return "eget kraftsystem"
 
     def filnavn(self, input):
         return f"kraftsystem_{input.aar()}"
@@ -394,11 +264,13 @@ class Kraftsystem(Sektor):
         self._input = input
         resultat = self.tilstand["resultat"]
         test = reactive.value(None)
+        # Andre parametre fra Kraftverk-fanene («Bruk i Energia»): {teknologi: {parameter: verdi}}
+        self.teknologi = reactive.value({})
 
         @render.ui
         def forbruk_info():
-            tekst = ("Forbruket (boliger, næringsbygg, industri og transport) velger du i fanen "
-                     "<b>1. Forbruk</b>. Her velger du hvordan elbilene lades.")
+            tekst = ("Dette er kraftverkene, lagrene og fjernvarmeanleggene på Energia. Forbruket "
+                     "(boliger, næringsbygg, industri og transport) velger du under <b>Forbruk</b>.")
             res = resultat()
             if res is not None and self.forbruk.parametre() != res.attrs["forbruk"]:
                 tekst += ("<br><b style='color:#b54708'>Forbruket er endret siden siste kjøring – trykk "
@@ -406,12 +278,30 @@ class Kraftsystem(Sektor):
             return ui.div(ui.HTML(tekst), style=GRAA)
 
         @render.ui
+        def teknologi_info():
+            linjer = teknologi_tekst(self.teknologi())
+            if not linjer:
+                return None
+            return ui.div(ui.HTML("Fra Kraftverk-fanene:<br>" + "<br>".join(linjer)), style=GRAA)
+
+        @reactive.effect
+        @reactive.event(input.tom)
+        def _fjern_alle():
+            for navn in SKYV:
+                if navn not in PRISER:
+                    v = INGEN[navn]
+                    ui.update_slider(navn, value=round(100 * v) if _prosent(navn) else v)
+            for navn in AVKRYSS:
+                ui.update_checkbox(navn, value=INGEN[navn])
+            self.teknologi.set({})
+
+        @render.ui
         def nh3_info():
             a = self.forbruk.parametre()["industri"]["ammoniakk"]["tonn_per_aar"]
             if a > 0:
                 return ui.HTML(f"<span style='{GRAA}'>{tall(a / 1000)} 000 tonn ammoniakk per år. En større "
                                "elektrolysør og et hydrogenlager lar fabrikken bruke mer strøm når den er billig.</span>")
-            return ui.HTML(f"<span style='{SVAK}'>Ingen ammoniakkfabrikk ennå (velges i fanen 1. Forbruk). "
+            return ui.HTML(f"<span style='{SVAK}'>Ingen ammoniakkfabrikk ennå (velges under Forbruk → Industri). "
                            "Spakene under har ingen virkning.</span>")
 
         @render.ui
@@ -421,8 +311,8 @@ class Kraftsystem(Sektor):
                 return None
             mwp = res.attrs["sol_tak_MWp"]
             if mwp > 0:
-                return ui.HTML(f"<span style='{GRAA}'>Sol på tak: {tall(mwp)} MWp (fra fanen 1. Forbruk)</span>")
-            return ui.HTML(f"<span style='{SVAK}'>Sol på tak: ingen (velges i fanen 1. Forbruk)</span>")
+                return ui.HTML(f"<span style='{GRAA}'>Sol på tak: {tall(mwp)} MWp (fra Forbruk → Husholdninger)</span>")
+            return ui.HTML(f"<span style='{SVAK}'>Sol på tak: ingen (velges under Forbruk → Husholdninger)</span>")
 
         @render.ui
         def avfall_info():
@@ -438,7 +328,7 @@ class Kraftsystem(Sektor):
             if res is None:
                 return None
             b = res["fjernvarmebehov_MW"]
-            return ui.HTML(f"<span style='{GRAA}'>Fjernvarmebehov (fra fanen 1. Forbruk): {tall(b.sum() / 1000)} "
+            return ui.HTML(f"<span style='{GRAA}'>Fjernvarmebehov (fra Forbruk): {tall(b.sum() / 1000)} "
                            f"GWh i året, høyst {tall(b.max())} MW. Avfallet brukes først; deretter den kilden som "
                            "gir billigst varme hver time, ut fra strømprisen.</span>")
 
@@ -487,7 +377,7 @@ class Kraftsystem(Sektor):
 
 
 # ===========================================================================
-# 3. Kraftmarked
+# Kraftmarked
 # ===========================================================================
 
 PLOTT_MARKED = {
@@ -508,7 +398,7 @@ SNARVEIER = {
 class Marked(Sektor):
     """Kraftprisene fra kraftsystemet som er bygget under «Eget kraftsystem»."""
 
-    forklaring = [(NOTEBOOK, "Kraftmarked"), CSV]
+    forklaring = ["kraftmarked", "kraftsystem_csv"]
 
     def __init__(self, system: Kraftsystem):
         self.system = system
@@ -545,7 +435,7 @@ def marked_ui(sek: Marked):
                  "(linjer som begynner med #).", class_="text-muted small mt-1"),
             width=320,
         ),
-        ui.p("Prisene kommer fra kraftsystemet du har bygget under ", ui.strong("2. Eget kraftsystem"),
+        ui.p("Prisene kommer fra kraftsystemet du har bygget under ", ui.strong("Kraftsystem → Eget kraftsystem"),
              ". Hver time sorteres tilbudene fra kraftverkene etter pris (merit order), og det dyreste "
              "kraftverket som trengs for å dekke forbruket, setter prisen. Endrer du kraftsystemet, kjør "
              "simuleringen der og kom tilbake hit.", style="max-width:900px"),
@@ -593,13 +483,14 @@ def marked_server(input, output, session, sek: Marked, aktiv):
     def tabell():
         r = res()
         if r is None:
-            return ui.p("Kjør simuleringen under ", ui.strong("2. Eget kraftsystem"), " først.")
+            return ui.p("Kjør simuleringen under ", ui.strong("Eget kraftsystem"), " eller ", ui.strong("Energia i dag"),
+                        " først.")
         forrige = sek.system.tilstand["forrige"]()
         fo = kraftsystem.nokkeltall_marked(forrige) if forrige is not None else {}
         info = f"Værår {r.attrs['aar']}."
         if not r.attrs["oversikt"]:
             info += (" <b style='color:#b54708'>Øya har ingen kraftverk ennå, så prisen er lik pristaket hele "
-                     "året. Bygg kraftverk under «2. Eget kraftsystem».</b>")
+                     "året. Bygg kraftverk under «Eget kraftsystem».</b>")
         return ui.HTML(tabell_html(kraftsystem.nokkeltall_marked(r), fo, info))
 
     @render.ui
@@ -627,7 +518,7 @@ def marked_server(input, output, session, sek: Marked, aktiv):
             r = res()
             kol = ["el_totalt_MW", "lading_batteri_MW", "pris_NOK_per_kWh", "prissetter"] + \
                 [k for k in r.columns if k.startswith("prod_") or k == "vannverdi_NOK_per_kWh"]
-            meta = metadata("kraftmarked (økt 4b)", r.attrs["aar"], sek.system.endringer(sek.system_input))
+            meta = metadata("kraftmarked", r.attrs["aar"], sek.system.endringer(sek.system_input))
             tekst = eksport.til_csv_tekst(r[kol], format, meta)
         return (eksport.BOM + tekst).encode("utf-8")
 
@@ -647,22 +538,213 @@ def marked_server(input, output, session, sek: Marked, aktiv):
 
 
 # ===========================================================================
-# Appen
+# «Bruk i Energia»: fra Kraftverk-fanene til kraftsystemet
 # ===========================================================================
 
-FORBRUK = Forbruk()
-SYSTEM = Kraftsystem(FORBRUK)
-MARKED = Marked(SYSTEM)
+# Parametrene i Kraftverk-fanen som har en skyveknapp i Eget kraftsystem
+STORRELSE = {
+    "vind_land": {"installert_MW": "vind_land_MW"},
+    "havvind": {"installert_MW": "havvind_MW"},
+    "sol": {"installert_MW": "sol_MW"},
+    "vannkraft": {"installert_MW": "vannkraft_MW", "nedborfelt_km2": "nedborfelt_km2",
+                  "magasin_andel_av_aarstilsig": "magasin_andel"},
+    "elvekraft": {"installert_MW": "elvekraft_MW"},
+    "kjernekraft": {"antall_enheter": "kjernekraft_antall"},
+    "kullkraft": {"installert_MW": "kullkraft_MW"},
+    "gasskraft": {"installert_MW": "gasskraft_MW"},
+    "gassturbin": {"installert_MW": "gassturbin_MW"},
+}
+# Andre parametre som følger med (kraftsystemet har ingen skyveknapper for dem).
+# Elvekraft: nedbørfeltet hører sammen med turbineffekten (det skaleres med den i kraftsystemet).
+ANDRE = {
+    "vind_land": ["navhoyde_m", "vindfaktor", "merkevind_m_per_s"],
+    "havvind": ["navhoyde_m", "vindfaktor", "merkevind_m_per_s"],
+    "sol": ["helning_grader"],
+    "vannkraft": ["fallhoyde_m"],
+    "elvekraft": ["nedborfelt_km2", "installert_MW", "fallhoyde_m"],
+    "kjernekraft": ["revisjon_dager"],
+}
+# Driftstimene for kull og gass følger ikke med: i kraftsystemet bestemmer markedet driften.
 
-SEKTORER = {
-    "forbruk": ("1. Forbruk", FORBRUK),
-    "system": ("2. Eget kraftsystem", SYSTEM),
-    "marked": ("3. Kraftmarked", MARKED),
+
+def _ledetekst(navn, param):
+    for s in KONTROLLER.get(navn, []):
+        if s[0] == param:
+            return s[1]
+    return param
+
+
+def teknologi_tekst(teknologi):
+    """Linjer som viser parametrene fra Kraftverk-fanene (de som ikke har egne skyveknapper)."""
+    linjer = []
+    for navn, param in teknologi.items():
+        deler = [f"{_ledetekst(navn, k)}: {tall(v)}" for k, v in param.items()
+                 if k not in STORRELSE.get(navn, {})]
+        if deler:
+            linjer.append(f"<b>{PROD[navn]['kortnavn']}</b>: " + ", ".join(deler))
+    return linjer
+
+
+def koble_kraftverk(system: Kraftsystem, kraftverk, inputs):
+    """kraftverk: {teknologi: Teknologi-fanen}. Knappen «Bruk i Energia» i hver fane flytter
+    kraftverket over i Eget kraftsystem."""
+    for navn, sek in kraftverk.items():
+        _koble_ett(system, navn, sek, inputs)
+
+
+def _koble_ett(system, navn, sek, inputs):
+    @reactive.effect
+    @reactive.event(inputs[navn]["bruk"], ignore_init=True)
+    def _bruk():
+        with reactive.isolate():
+            p = sek.parametre(inputs[navn])[navn]
+            if navn == "sol_tak":
+                andel = round(100 * p["andel_boliger_med_sol"])
+                ui.update_slider("husholdninger-sol", value=andel)
+                ui.notification_show(
+                    f"Solceller på {andel} % av boligene er satt inn under Forbruk → Husholdninger. "
+                    "(Takandel, retning og takvinkel følger ikke med.) Trykk «Oppdater Energia» under "
+                    "Energia i dag for å se virkningen.", duration=10)
+                return
+            for param, id in STORRELSE[navn].items():
+                ui.update_slider(f"system-{id}", value=p[param])
+            if navn == "kjernekraft":
+                ui.update_select("system-kjernekraft_type", selected=p["type"])
+            tek = dict(system.teknologi())
+            if navn in ANDRE:
+                tek[navn] = {k: p[k] for k in ANDRE[navn]}
+            system.teknologi.set(tek)
+        storrelse = (f"{p['antall_enheter']} reaktorer" if navn == "kjernekraft"
+                     else f"{tall(p['installert_MW'])} MW")
+        ui.notification_show(
+            f"{PROD[navn]['kortnavn']} ({storrelse}) er satt inn i Energia, under Kraftsystem → Eget "
+            "kraftsystem. Trykk «Oppdater Energia» under Energia i dag for å se virkningen.", duration=10)
+
+
+# ===========================================================================
+# Energia i dag
+# ===========================================================================
+
+INTRO = (
+    "<p>Slik ser energisystemet på Energia ut nå, time for time gjennom et helt år: forbruket du har "
+    "valgt under <b>Forbruk</b>, og kraftverkene, lagrene og fjernvarmeanleggene under "
+    "<b>Kraftsystem → Eget kraftsystem</b>. Utgangspunktet er Energia i dag: mest vannkraft, pluss "
+    "vind, litt sol, avfallsforbrenning og gasskraft i reserve.</p>"
+)
+
+PLOTT_OVERSIKT = {
+    "Strøm per måned": lambda r: plott.kraftsystem_maaned(r),
+    "Forbruk per måned": lambda r: plott.maanedlig(r, plott.stabel_sektorer(r) + [
+        ("el_fjernvarme_MW", "Fjernvarme (varmepumper, elkjel)", plott.GRAA)]),
+    "Kaldeste uke": lambda r: plott.kraftsystem_uke(
+        r, plott._kaldeste_uke_start(r), f"Kaldeste uke ({plott._kaldeste_uke_start(r):%d.%m.}–)"),
+    "Fjernvarme": lambda r: plott.fjernvarme_system(r),
+    "Spillvarme": lambda r: plott.spillvarme_system(r),
 }
 
 
-def _koble(inputs):
-    MARKED.system_input = inputs["system"]
+def nokkeltall_oversikt(res):
+    t = {"Strømforbruk (GWh/år)": res["el_totalt_MW"].sum() / 1000}
+    for s in FORBRUKSSEKTORER:
+        t[f"  – {plott.SEKTORNAVN[s].lower()} (GWh)"] = res[f"el_{s}_MW"].sum() / 1000
+    if res["el_fjernvarme_MW"].sum() > 0:
+        t["  – fjernvarme: varmepumper og elkjel (GWh)"] = res["el_fjernvarme_MW"].sum() / 1000
+    for k, v in kraftsystem.nokkeltall_system(res).items():
+        if k != "Strømforbruk (GWh/år)":
+            t[k] = v
+    return t
 
 
-app = lag_app("okt4b", "Energia – økt 4b: kraftsystem og kraftmarked", SEKTORER, _koble)
+class Oversikt(Sektor):
+    """Hele energisystemet: viser siste kjøring av kraftsystemet, og kan be om en ny."""
+
+    def __init__(self, system: Kraftsystem):
+        self.system = system
+        self.system_input = None   # fylles inn av serveren
+
+    def lag_ui(self, id):
+        return oversikt_ui(id, self)
+
+    def lag_server(self, id, aktiv):
+        return oversikt_server(id, self, aktiv)
+
+    def plott(self, aar):
+        return {}
+
+
+@module.ui
+def oversikt_ui(sek: Oversikt):
+    return ui.div(
+        ui.HTML(INTRO),
+        ui.div(
+            ui.input_action_button("oppdater", "Oppdater Energia", class_="btn-primary"),
+            ui.output_ui("status"),
+            class_="d-flex gap-3 align-items-center mb-3",
+        ),
+        ui.navset_underline(*[ui.nav_panel(navn, value=navn) for navn in PLOTT_OVERSIKT], id="fane"),
+        ui.layout_columns(
+            ui.output_ui("figur", class_="figur"),
+            ui.div(ui.output_ui("tabell"), class_="nokkeltall"),
+            col_widths={"sm": (12, 12), "xl": (7, 5)},
+        ),
+        class_="p-3", style="max-width:1400px",
+    )
+
+
+@module.server
+def oversikt_server(input, output, session, sek: Oversikt, aktiv):
+    system = sek.system
+
+    def res():
+        return system.tilstand["resultat"]()
+
+    def kjor():
+        system.utloser.set(system.utloser() + 1)
+
+    @reactive.effect
+    @reactive.event(aktiv)
+    def _forste_gang():
+        if aktiv():
+            with reactive.isolate():
+                if res() is None:
+                    kjor()
+
+    @reactive.effect
+    @reactive.event(input.oppdater)
+    def _oppdater():
+        with reactive.isolate():
+            kjor()
+
+    @render.ui
+    def status():
+        feil = system.forbruk.gyldig()
+        if feil:
+            return ui.span(ui.strong(feil), style="color:#b54708")
+        r = res()
+        if r is None:
+            return ui.span("Regner ut …", class_="text-muted")
+        endret = (system.forbruk.parametre() != r.attrs["forbruk"]
+                  or system.valg(sek.system_input) != r.attrs["valg"])
+        if endret:
+            return ui.span(ui.strong("Du har endret forbruket eller kraftsystemet siden siste kjøring – trykk "
+                                     "Oppdater Energia."), style="color:#b54708")
+        return ui.span(f"Værår {system.tilstand['kjort_aar']()} (velges under Kraftsystem → Eget kraftsystem).",
+                       class_="text-muted")
+
+    @render.ui
+    def tabell():
+        r = res()
+        if r is None:
+            return None
+        forrige = system.tilstand["forrige"]()
+        fo = nokkeltall_oversikt(forrige) if forrige is not None else {}
+        return ui.HTML(tabell_html(nokkeltall_oversikt(r), fo, system.info(r, system.tilstand["kjort_aar"](), med_test=False)))
+
+    @render.ui
+    def figur():
+        r = res()
+        if r is None:
+            return None
+        return svg_bilde(PLOTT_OVERSIKT[input.fane()](r), input.fane())
+
+    return input

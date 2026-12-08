@@ -1,16 +1,15 @@
-"""Bygger nettappene til statiske filer som kjører Python i nettleseren (Shinylive).
+"""Bygger nettappen til statiske filer som kjører Python i nettleseren (Shinylive).
 
-    python apper/bygg.py              # bygger alle appene til bygg/apper/
+    python apper/bygg.py              # bygger appen til bygg/
     python apper/bygg.py --vis        # og starter en lokal webserver for å teste
 
 Resultatet i bygg/ kan legges rett ut på GitHub Pages: det trengs ingen server.
-For hver app kopieres app.py sammen med de felles modulene i apper/, modellen (energia/), værdataene (data/),
-scenarioet (scenario/) og notebooken for økten (teksten «Slik regner modellen» hentes derfra)
-inn i en midlertidig mappe, som Shinylive pakker.
+app.py kopieres sammen med de felles modulene i apper/, modellen (energia/), værdataene (data/),
+scenarioet (scenario/) og teksten «Slik regner modellen» (tekst/) inn i en midlertidig mappe,
+som Shinylive pakker. Appen havner øverst i bygg/, så den blir forsiden på nettstedet.
 """
 
 import argparse
-import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 ROT = Path(__file__).resolve().parent.parent
-APPER = sorted(m.name for m in (ROT / "apper").iterdir() if (m / "app.py").exists())
+APP = "simulator"
 UTMAPPE = ROT / "bygg"
 
 # Notebookpanelene bruker ipywidgets og trengs ikke i nettappene.
@@ -35,10 +34,7 @@ def pakk_app(navn, tmp):
     for fil in (ROT / "apper").glob("*.py"):
         if fil.name != "bygg.py":
             shutil.copy(fil, mappe / fil.name)
-    # Bare notebooken appen henter tekst fra (NOTEBOOK = "..." i app.py)
-    notebook = re.search(r'^NOTEBOOK = "(.+?)"', (mappe / "app.py").read_text(encoding="utf-8"), re.M)
-    (mappe / "notebooks").mkdir()
-    shutil.copy(ROT / "notebooks" / notebook.group(1), mappe / "notebooks" / notebook.group(1))
+    shutil.copytree(ROT / "tekst", mappe / "tekst")
     # Shinylive ser bare på importene i app.py, så pakkene modellen bruker, må listes her.
     (mappe / "requirements.txt").write_text("numpy\npandas\nmatplotlib\npyyaml\nmarkdown-it-py\n")
     # Lisensen må følge med koden (MIT), og kildeangivelsen med værdataene (CC BY 4.0).
@@ -57,19 +53,17 @@ def main():
     parser.add_argument("--vis", action="store_true", help="start en lokal webserver etterpå")
     args = parser.parse_args()
 
-    tmp = Path(tempfile.mkdtemp(prefix="energia_apper_"))
+    tmp = Path(tempfile.mkdtemp(prefix="energia_app_"))
     shinylive = Path(sys.executable).parent / "shinylive"
-    (UTMAPPE / "apper").mkdir(parents=True, exist_ok=True)
-    for navn in APPER:
-        mappe = pakk_app(navn, tmp)
-        # Alle appene deler Shinylive-filene i bygg/shinylive/; hver app får sin egen undermappe.
-        subprocess.run([str(shinylive), "export", str(mappe), str(UTMAPPE), "--subdir", f"apper/{navn}"],
-                       check=True)
+    if UTMAPPE.exists():
+        shutil.rmtree(UTMAPPE)   # ingen rester fra tidligere bygg
+    mappe = pakk_app(APP, tmp)
+    subprocess.run([str(shinylive), "export", str(mappe), str(UTMAPPE)], check=True)
     shutil.rmtree(tmp)
-    print(f"\nFerdig: {UTMAPPE / 'apper'}")
+    print(f"\nFerdig: {UTMAPPE}")
 
     if args.vis:
-        print("Åpne " + ", ".join(f"http://localhost:8008/apper/{n}/" for n in APPER) + " (Ctrl+C for å stoppe)")
+        print("Åpne http://localhost:8008/ (Ctrl+C for å stoppe)")
         subprocess.run([sys.executable, "-m", "http.server", "8008", "--directory", str(UTMAPPE)])
 
 

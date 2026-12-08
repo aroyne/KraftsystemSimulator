@@ -92,7 +92,14 @@ class Kurver(list):
 
 
 def standardvalg(scen):
-    """Utgangspunktet: ingen kraftverk og ingen lagring."""
+    """Energia i dag: kraftverkene i basisscenarioet (kraftsystem: basis_kraftverk)."""
+    v = ingen_kraftverk(scen)
+    v.update(scen["kraftsystem"].get("basis_kraftverk", {}))
+    return v
+
+
+def ingen_kraftverk(scen):
+    """Den tomme øya: ingen kraftverk, ingen lagring og ingen fjernvarmeanlegg."""
     ks = scen["kraftsystem"]
     pr = scen["produksjon"]
     return {
@@ -114,12 +121,17 @@ def standardvalg(scen):
         "datasenter_varme": False, "varmepumpe_fjv_MW": 0, "kjernekraft_kraftvarme": False,
         "kullkraft_kraftvarme": False,
         "gasskraft_kraftvarme": False, "elkjel_MW": 0, "varmelager_MWh": 0, "gasskjel_MW": 0,
+        # Andre parametre for teknologiene (navhøyde, fallhøyde, …), f.eks. fra Kraftverk-fanene:
+        # {teknologi: {parameter: verdi}}. Størrelsene over gjelder likevel.
+        "teknologi": {},
     }
 
 
 def produksjonsparametre(scen, valg):
     """Produksjonsdelen av scenarioet med studentenes valg."""
     prod = P.fra_scenario(scen)
+    for n, param in valg.get("teknologi", {}).items():
+        prod[n].update(param)
     for n in ["vind_land", "havvind", "sol", "vannkraft", "kullkraft", "gasskraft", "gassturbin"]:
         prod[n]["installert_MW"] = valg[f"{n}_MW"]
     prod["vannkraft"]["nedborfelt_km2"] = valg["nedborfelt_km2"]

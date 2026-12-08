@@ -517,6 +517,22 @@ produksjon:
 # =============================================================================
 
 kraftsystem:
+  # --- Kraftverkene på Energia i dag ------------------------------------------
+  # Mest vannkraft, som i Norge, pluss vind, litt sol og avfallsforbrenning.
+  # Gasskraften og gassturbinen er reserve for tørre år og står nesten alltid stille.
+  # Uten kabel til fastlandet renner mye vann over i våte år.
+  # Det som ikke står her, er 0 (se ingen_kraftverk i energia/kraftsystem.py).
+  basis_kraftverk:
+    vannkraft_MW: 400
+    nedborfelt_km2: 1000
+    elvekraft_MW: 60
+    vind_land_MW: 200
+    sol_MW: 50                       # MWp
+    avfall_andel: 1.0                # alt restavfallet brennes, som kraftvarme
+    gasskraft_MW: 150
+    gassturbin_MW: 50
+    gasskjel_MW: 80                  # fjernvarme: spisslast
+
   pristak_NOK_per_kWh: 46            # Nord Pool: 4000 €/MWh × ca. 11,5 NOK/€
   prisvindu_timer: 24                # lagrene sammenligner med forventet snittpris neste døgn
 

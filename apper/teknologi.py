@@ -1,6 +1,7 @@
-"""Produksjonsteknologier og kostnadssammenligning for nettappene (økt 3 og 4a).
+"""Kraftverk: én fane per produksjonsteknologi, og kostnadssammenligningen.
 
-Tilsvarer TeknologiPanel, Kostnadssammenligning og ProduksjonVelger i energia/paneler.py.
+Teknologifanene er «laber»: endringene her påvirker ikke Energia før man trykker
+«Bruk i Energia» (koblingen ligger i apper/system.py).
 """
 
 import copy
@@ -61,8 +62,9 @@ def _fra_skyv(spek, verdi):
 class Teknologi(Sektor):
     """Panel for én produksjonsteknologi."""
 
-    def __init__(self, navn, prod_basis, forklaring):
+    def __init__(self, navn, prod_basis, forklaring, til_energia=True):
         self.navn = navn
+        self.til_energia = til_energia
         self.prod_basis = prod_basis
         self.p_basis = prod_basis[navn]
         self.spek = KONTROLLER[navn]
@@ -87,6 +89,13 @@ class Teknologi(Sektor):
             skyv("co2_pris", "CO₂-pris (NOK/tonn)", 0, 3000, self.prod_basis["co2_pris_NOK_per_tonn"], 50),
         ]
         return [(p["kortnavn"], elementer), ("Priser", priser)]
+
+    def ekstra_knapper(self):
+        if not self.til_energia:
+            return []
+        return [ui.input_action_button("bruk", "Bruk i Energia", class_="btn-success btn-sm"),
+                ui.p("Setter dette kraftverket inn i Energia (fanen Kraftsystem → Eget kraftsystem).",
+                     class_="text-muted small mb-0")]
 
     def tilbakestill(self, input):
         p = self.p_basis
