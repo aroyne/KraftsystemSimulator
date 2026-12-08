@@ -1,6 +1,5 @@
 # Programvaremiljø for Kraftsystemsimulatoren.
-# Brukes lokalt (conda env create -f environment.yml), av Binder,
-# og som referanse for hvilke pakker UiO JupyterHub må ha.
+# Brukes lokalt: conda env create -f environment.yml
 name: energia
 channels:
   - conda-forge
@@ -9,9 +8,7 @@ dependencies:
   - numpy
   - pandas
   - matplotlib
-  - ipywidgets
   - pyyaml
   - requests      # kun for nedlasting av værdata fra MET Frost
-  - jupyterlab
   - shiny         # nettappene i apper/
   - shinylive     # bygger nettappene til statiske filer (python apper/bygg.py)

@@ -3,7 +3,7 @@
 # =============================================================================
 # Alle forutsetninger for simulatoren står i denne filen. Tallene er hentet fra
 # eller kalibrert mot norsk statistikk (SSB, NVE, byggteknisk forskrift TEK17).
-# Endrer du et tall her, endres standardverdien i notebookene.
+# Endrer du et tall her, endres standardverdien i appen.
 #
 # Enheter står i navnet: _m2 = kvadratmeter, _C = grader Celsius,
 # _W_per_m2K = watt per kvadratmeter per kelvin, osv.
@@ -344,7 +344,7 @@ industri:
 # Kraftproduksjon
 # =============================================================================
 # Installert effekt her er eksempelstørrelser for å utforske hver teknologi.
-# I notebooken for hele kraftsystemet starter øya UTEN kraftverk.
+# Kraftverkene Energia har i dag, står under kraftsystem: basis_kraftverk.
 #
 # Kostnader i 2024-kroner, grove anslag basert på NVE («Kostnader for
 # kraftproduksjon») og IEA. MNOK = millioner kroner.

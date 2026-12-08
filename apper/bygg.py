@@ -23,8 +23,7 @@ UTMAPPE = ROT / "bygg"
 # Små apper ved siden av Energia: (mappe i apper/, undermappe i bygg/)
 SMAA_APPER = [("solceller", "solceller")]
 
-# Notebookpanelene bruker ipywidgets og trengs ikke i nettappene.
-UTELAT = shutil.ignore_patterns("__pycache__", "*.pyc", "paneler.py")
+UTELAT = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 
 def pakk_app(navn, tmp):

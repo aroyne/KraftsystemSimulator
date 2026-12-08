@@ -1,6 +1,6 @@
 """Visning av resultater uten widgets: tallformat, nøkkeltallstabell og CSV-metadata.
 
-Brukes både av notebookpanelene (paneler.py) og nettappene (apper/).
+Brukes av nettappene (apper/).
 """
 
 import numpy as np

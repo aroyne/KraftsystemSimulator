@@ -15,15 +15,10 @@ som CSV-fil. Seminaroppgavene ligger på emnesiden.
 **Solceller på taket** (egen liten app til solcelleøvelsen, uten programmering):
 [Solceller på taket](https://aroyne.github.io/KraftsystemSimulator/solceller/)
 
-**Notebookene uten installasjon:**
-[![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/aroyne/KraftsystemSimulator/main?urlpath=lab/tree/notebooks/1_forbruk.ipynb)
-(oppstarten tar 1–2 minutter; endringer lagres ikke)
-
 ## Struktur
 
 | Mappe | Innhold |
 |---|---|
-| `notebooks/` | Notebookene studentene bruker – én per sektor, pluss hele systemet |
 | `energia/` | Selve modellen (Python-pakke) |
 | `energia/sektorer/` | Forbruk: husholdninger, tjenesteyting, industri, transport, fjernvarme |
 | `energia/produksjon/` | Produksjon: vann, vind, sol, kjernekraft, termisk (kull/gass) |
@@ -38,12 +33,6 @@ som CSV-fil. Seminaroppgavene ligger på emnesiden.
 ```bash
 conda env create -f environment.yml
 conda activate energia
-jupyter lab
-```
-
-## Nettappen
-
-```bash
 python apper/bygg.py --vis    # bygger til bygg/ og åpner en lokal webserver
 ```
 
@@ -65,7 +54,7 @@ Kjør deretter `python verktoy/hent_vaerdata.py`. Se [data/KILDER.md](data/KILDE
 ## Lisens
 
 - **Kode** (`energia/`, `apper/`, `verktoy/`): [MIT](LICENSE)
-- **Tekst, notebooks og scenariobeskrivelser** (`notebooks/`, `scenario/`, beskrivelsen av Energia):
+- **Tekst og scenariobeskrivelser** (`tekst/`, `scenario/`, beskrivelsen av Energia):
   [Creative Commons Navngivelse 4.0 (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/deed.no)
 - **Værdata** (`data/`): © Meteorologisk institutt, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 

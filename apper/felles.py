@@ -31,7 +31,7 @@ def rest(input, ider):
 
 
 class Sektor:
-    """Det som skiller sektorene. Tilsvarer underklassene av Panel i paneler.py."""
+    """Det som skiller sektorene."""
 
     oppdater_ved_visning = False   # Regnes ut på nytt hver gang fanen åpnes (samlet forbruk)
     plott_over_tabell = False      # Plottet over nøkkeltallene med hele bredden (f.eks. energiflyt)

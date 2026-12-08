@@ -418,7 +418,7 @@ def kostnad_server(input, output, session, sek: Kostnader, aktiv):
     @reactive.event(aktiv)
     def _vis():
         # Regnes ut hver gang fanen åpnes, så den stemmer med teknologifanene.
-        # Første gang settes spakene til utgangspunktet, som i notebooken.
+        # Første gang settes spakene til utgangspunktet.
         if not aktiv():
             return
         with reactive.isolate():

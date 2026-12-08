@@ -26,7 +26,6 @@ from shiny import ui
 #   - teksten tegnes av nettleseren (svg.fonttype = "none"), i Helvetica/Arial,
 #   - matplotlib måler teksten med bokstavbreddene for Helvetica (AFM-filer i ren tekst),
 #     slik at det blir satt av riktig plass til den.
-# Notebookene berøres ikke; de bruker FreeType som vanlig.
 
 from matplotlib import _afm, cbook
 from matplotlib.backends.backend_agg import RendererAgg
