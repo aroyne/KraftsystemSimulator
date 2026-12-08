@@ -1,5 +1,5 @@
 """
-Transport på Energia: personbiler, busser og ferger.
+Transport på Energia: personbiler, busser, ferger og tunge kjøretøy og maskiner.
 
 Personbiler. Antall biler × km per år gir kjørelengden. En elbil bruker ca.
 0,18 kWh/km, mer når det er kaldt (batteriet og kupeen må varmes). I tillegg går
@@ -11,6 +11,10 @@ Når bilene lades, avgjøres av ladeprofilen: når folk kommer hjem (ustyrt), om
 natten (styrt), eller en blanding.
 
 Busser og ferger lades i depot og ved kai.
+
+Tunge kjøretøy og maskiner (varetransport, anleggsmaskiner, beredskap): energibehovet
+regnes som diesel per innbygger, mest på hverdager. Den elektriske andelen bruker ca. 35 %
+av energien i dieselen (elmotoren er mer effektiv) og lades om natten.
 """
 
 import numpy as np
@@ -20,6 +24,7 @@ KOLONNER = {
     "el_personbiler_MW": "Lading av personbiler",
     "el_busser_MW": "Lading av busser",
     "el_ferger_MW": "Lading av ferger",
+    "el_tunge_MW": "Lading av tunge kjøretøy og maskiner",
     "el_totalt_MW": "Strømforbruk totalt",
     "fossilt_drivstoff_MW": "Fossilt drivstoff (energi)",
     "co2_tonn": "CO₂-utslipp",
@@ -79,20 +84,34 @@ def beregn(p, vaer):
     el_ferge = np.full(len(tid), ferge_MWh_dag * f["elferge_andel"]) * _profil(tid, prof["ferge"])
     fossil_ferge_MW = np.full(len(tid), ferge_MWh_dag * (1 - f["elferge_andel"]) * f["diesel_faktor"] / 24)
 
-    fossil = fossil_bil_MW + fossil_buss_MW + fossil_ferge_MW
+    # --- Tunge kjøretøy og maskiner -------------------------------------------
+    tu = p.get("tunge", {"el_faktor": 0.35, "typer": {}})
+    helg = tid.dayofweek.values >= 5
+    natt = _profil(tid, prof["natt"])
+    el_tunge = np.zeros(len(tid))
+    fossil_tunge_MW = np.zeros(len(tid))
+    for t in tu["typer"].values():
+        h = t["helgefaktor"]
+        dagfaktor = np.where(helg, h, (7 - 2 * h) / 5)   # snittet over uka blir 1
+        MWh_dag = p["innbyggere"] * t["kWh_diesel_per_innbygger_aar"] / 1000 / 365 * dagfaktor
+        fossil_tunge_MW += MWh_dag * (1 - t["el_andel"]) / 24
+        el_tunge += MWh_dag * t["el_andel"] * tu["el_faktor"] * natt
+
+    fossil = fossil_bil_MW + fossil_buss_MW + fossil_ferge_MW + fossil_tunge_MW
     res = pd.DataFrame(
         {
             "temperatur_C": T,
             "el_personbiler_MW": el_bil,
             "el_busser_MW": el_buss,
             "el_ferger_MW": el_ferge,
+            "el_tunge_MW": el_tunge,
             "elbil_kWh_per_km": kWh_per_km,
             "fossilt_drivstoff_MW": fossil,
             "co2_tonn": fossil / d["kWh_per_liter"] * d["co2_kg_per_liter"],  # MWh → 1000 l × kg/l = tonn
         },
         index=tid,
     )
-    res["el_totalt_MW"] = res[["el_personbiler_MW", "el_busser_MW", "el_ferger_MW"]].sum(axis=1)
+    res["el_totalt_MW"] = res[["el_personbiler_MW", "el_busser_MW", "el_ferger_MW", "el_tunge_MW"]].sum(axis=1)
     res.attrs.update(biler=biler, p=p)
     return res
 
@@ -107,6 +126,7 @@ def nokkeltall(res, husholdninger=None):
         "  – personbiler (GWh)": res["el_personbiler_MW"].sum() / 1000,
         "  – busser (GWh)": res["el_busser_MW"].sum() / 1000,
         "  – ferger (GWh)": res["el_ferger_MW"].sum() / 1000,
+        "  – tunge kjøretøy og maskiner (GWh)": res["el_tunge_MW"].sum() / 1000,
         "Høyeste lading (MW)": res["el_totalt_MW"].max(),
         "Tidspunkt for høyeste lading": res["el_totalt_MW"].idxmax().strftime("%d.%m. kl. %H"),
         "Antall personbiler": res.attrs["biler"],

@@ -251,6 +251,29 @@ transport:
     elferge_andel: 1.0
     diesel_faktor: 2.5               # en dieselferge bruker ca. 2,5 ganger så mye energi
 
+  # Tunge kjøretøy og maskiner: energibehovet regnes som diesel per innbygger.
+  # Anleggsmaskiner i Norge: ca. 0,6–0,9 mill. tonn CO₂/år (Miljødirektoratet) ≈ 3 TWh diesel
+  # ≈ 550 kWh per innbygger. Varetransport: Energia er en øy uten lange transportruter,
+  # så omtrent halvparten av norsk nivå per innbygger (anslag).
+  tunge:
+    el_faktor: 0.35                  # elektrisk drift bruker ca. 35 % av energien i dieselen
+    typer:
+      varetransport:
+        navn: "Lastebiler og varebiler"
+        kWh_diesel_per_innbygger_aar: 600
+        el_andel: 0.10
+        helgefaktor: 0.3             # kjøring i helgene i forhold til snittet
+      anleggsmaskiner:
+        navn: "Anleggsmaskiner"
+        kWh_diesel_per_innbygger_aar: 400
+        el_andel: 0.05
+        helgefaktor: 0.2
+      beredskap:
+        navn: "Beredskap (ambulanse, brann, politi)"
+        kWh_diesel_per_innbygger_aar: 20
+        el_andel: 0.0
+        helgefaktor: 1.0
+
   drivstoff:                         # energi og CO₂ per liter
     kWh_per_liter: 9.7               # snitt bensin/diesel
     co2_kg_per_liter: 2.5
@@ -351,6 +374,7 @@ produksjon:
     utkobling_m_per_s: 25          # stopper for å unngå skade
     vaketap: 0.10                  # turbiner i le av hverandre
     tilgjengelighet: 0.97
+    cp_merkevind: 0.45             # andel av vindenergien som tas ut ved merkevind (Betz: 59 %)
     investering_MNOK_per_MW: 13
     fast_drift_MNOK_per_MW_aar: 0.35
     variabel_NOK_per_kWh: 0.03
@@ -368,6 +392,7 @@ produksjon:
     utkobling_m_per_s: 25
     vaketap: 0.10
     tilgjengelighet: 0.95
+    cp_merkevind: 0.45
     investering_MNOK_per_MW: 35
     fast_drift_MNOK_per_MW_aar: 0.9
     variabel_NOK_per_kWh: 0.03

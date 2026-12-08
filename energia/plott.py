@@ -602,6 +602,7 @@ STABEL_TRANSPORT = [
     ("el_personbiler_MW", "Personbiler", BLAA),
     ("el_busser_MW", "Busser", TURKIS),
     ("el_ferger_MW", "Ferger", ORANSJE),
+    ("el_tunge_MW", "Tunge kjøretøy og maskiner", FIOLETT),
 ]
 
 
@@ -1053,5 +1054,100 @@ def spillvarme_system(res):
     tittel = f"Spillvarme som går tapt: {total:,.0f} GWh (fjernvarmebehov: {fjv:,.0f} GWh)".replace(",", " ")
     _stil(ax, tittel, "GWh")
     ax.legend(frameon=False, loc="upper center", ncol=4, fontsize=8.5)
+    fig.tight_layout()
+    return fig
+
+
+# ===========================================================================
+# Energiflyt for hele Energia (Sankey-diagram)
+# ===========================================================================
+
+
+def _gwh(x):
+    return f"{x:,.0f}".replace(",", " ")
+
+
+def energiflyt(strommer, tittel="Energiflyt på Energia"):
+    """Sankey-diagram for energiregnskapet: kilder → kraftverk → strøm → fjernvarme →
+    sluttbruk og tap. strommer: liste med (fra, til, GWh, energiform) fra
+    energia.energiregnskap.strommer(). Fargen på hver strøm viser energiformen."""
+    from collections import defaultdict
+
+    from matplotlib.patches import Patch, PathPatch, Rectangle
+    from matplotlib.path import Path
+
+    from energia.energiregnskap import FORMER, NODER
+
+    inn, ut = defaultdict(float), defaultdict(float)
+    for fra, til, x, _ in strommer:
+        ut[fra] += x
+        inn[til] += x
+    noder = [n for n in NODER if inn[n] + ut[n] > 1e-6]
+    verdi = {n: max(inn[n], ut[n]) for n in noder}
+    kolonner = {k: sorted([n for n in noder if NODER[n][0] == k], key=lambda n: NODER[n][1]) for k in range(5)}
+    storst = max(sum(verdi[n] for n in kol) for kol in kolonner.values() if kol)
+    gap = 0.03 * storst
+    hoyder = {k: sum(verdi[n] for n in kol) + gap * (len(kol) - 1) for k, kol in kolonner.items() if kol}
+    H = max(hoyder.values())
+
+    # Plassering: x per kolonne, toppen av hver node (kolonnene sentreres i høyden)
+    X = {0: 0.0, 1: 1.25, 2: 2.35, 3: 3.3, 4: 4.3}
+    B = 0.07   # nodebredde
+    topp = {}
+    for k, kol in kolonner.items():
+        y = H - (H - hoyder.get(k, 0)) / 2
+        for n in kol:
+            topp[n] = y
+            y -= verdi[n] + gap
+
+    # Hvor på noden hver strøm starter og slutter (høyest plasserte motpart øverst)
+    start, slutt = {}, {}
+    pos = dict(topp)
+    for s in sorted(strommer, key=lambda s: (NODER[s[0]], -topp[s[1]], NODER[s[1]])):
+        start[s] = pos[s[0]]
+        pos[s[0]] -= s[2]
+    pos = dict(topp)
+    for s in sorted(strommer, key=lambda s: (NODER[s[1]], -topp[s[0]], NODER[s[0]])):
+        slutt[s] = pos[s[1]]
+        pos[s[1]] -= s[2]
+
+    fig, ax = plt.subplots(figsize=(11, 6.8))
+    for s in strommer:
+        fra, til, x, form = s
+        x0, x1 = X[NODER[fra][0]] + B, X[NODER[til][0]]
+        y0, y1 = start[s], slutt[s]
+        xm = (x0 + x1) / 2
+        sti = Path([(x0, y0), (xm, y0), (xm, y1), (x1, y1), (x1, y1 - x), (xm, y1 - x), (xm, y0 - x), (x0, y0 - x),
+                    (x0, y0)],
+                   [Path.MOVETO, Path.CURVE4, Path.CURVE4, Path.CURVE4, Path.LINETO, Path.CURVE4, Path.CURVE4,
+                    Path.CURVE4, Path.CLOSEPOLY])
+        ax.add_patch(PathPatch(sti, facecolor=FORMER[form][1], edgecolor="none", alpha=0.55))
+
+    for n in noder:
+        k = NODER[n][0]
+        v = verdi[n]
+        ax.add_patch(Rectangle((X[k], topp[n] - v), B, v, facecolor=MOERKGRAA, edgecolor="none"))
+        midt = topp[n] - v / 2
+        tekst = f"{n}  {_gwh(v)}"
+        if k == 0:
+            ax.text(X[k] - 0.04, midt, tekst, ha="right", va="center", fontsize=9, color=SVART)
+        elif k == 4:
+            ax.text(X[k] + B + 0.04, midt, tekst, ha="left", va="center", fontsize=9, color=SVART)
+        else:
+            ax.text(X[k] + B / 2, topp[n] + 0.012 * H, tekst, ha="center", va="bottom", fontsize=9,
+                    color=SVART, fontweight="bold" if n in ("Kraftverk", "Strøm", "Fjernvarme") else "normal",
+                    bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1.5))
+
+    ax.set_xlim(-1.15, 5.45)
+    ax.set_ylim(-0.02 * H, 1.06 * H)
+    ax.axis("off")
+    ax.set_title(tittel, loc="left", fontsize=12, fontweight="bold")
+    former = []
+    for s in strommer:
+        if s[3] not in former:
+            former.append(s[3])
+    former = [f for f in FORMER if f in former]
+    ax.legend(handles=[Patch(facecolor=FORMER[f][1], alpha=0.55, label=FORMER[f][0]) for f in former],
+              loc="upper center", bbox_to_anchor=(0.5, 0.0), ncol=min(len(former), 5), frameon=False, fontsize=9)
     fig.tight_layout()
     return fig

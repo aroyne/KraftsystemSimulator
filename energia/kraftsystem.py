@@ -193,6 +193,10 @@ def forbruk(scen, fp, vaer, lading):
         "el_personbiler_MW": tr["el_personbiler_MW"],
         "sol_tak_MW": h["sol_tak_MW"] + tj["sol_tak_MW"],
         "fjernvarmebehov_MW": h["fjernvarme_MW"] + tj["fjernvarme_MW"],
+        "fjernvarme_husholdninger_MW": h["fjernvarme_MW"],
+        "fjernvarme_tjenesteyting_MW": tj["fjernvarme_MW"],
+        "ved_MW": h["ved_MW"],
+        "fossilt_drivstoff_MW": tr["fossilt_drivstoff_MW"],
         "spillvarme_datasenter_MW": ind["spillvarme_datasenter_MW"],
     }, index=vaer.index)
     res.attrs.update(
@@ -634,10 +638,17 @@ def simuler(scen, fp, valg, vaer, kurver=False):
 
     # Produksjon som været bestemmer: (tilgjengelig MW, marginalkostnad)
     vaerstyrt = {}
+    vindenergi = {}   # energien i vinden gjennom rotorene (GWh), til energiregnskapet
     for navn in ["vind_land", "havvind", "sol", "elvekraft"]:
         if prod[navn]["installert_MW"] > 0:
             r = P.beregn(prod, vaer, navn)
             vaerstyrt[navn] = (r["produksjon_MW"].values, sum(kostnader.marginalkostnad(prod, navn).values()))
+            if "vind_navhoyde_m_per_s" in r:
+                # P = ½ ρ A v³. Rotorarealet A er slik at turbinene tar ut andelen cp_merkevind
+                # av energien i vinden ved merkevind (full effekt)
+                pv_ = prod[navn]
+                A = pv_["installert_MW"] * 1e6 / (pv_["cp_merkevind"] * 0.5 * 1.225 * pv_["merkevind_m_per_s"] ** 3)
+                vindenergi[navn] = float((0.5 * 1.225 * A * r["vind_navhoyde_m_per_s"] ** 3).sum()) / 1e9
     if fb.attrs["sol_tak_MWp"] > 0:
         vaerstyrt["sol_tak"] = (fb["sol_tak_MW"].values, 0.0)
     # Avfall: andelen av restavfallet som brennes bestemmer størrelsen på anlegget
@@ -711,7 +722,8 @@ def simuler(scen, fp, valg, vaer, kurver=False):
     # --- Resultattabell ----------------------------------------------------
     res = pd.DataFrame(index=vaer.index)
     res["temperatur_C"] = fb["temperatur_C"]
-    for k in ["el_husholdninger_MW", "el_tjenesteyting_MW", "el_industri_MW", "el_transport_MW"]:
+    for k in ["el_husholdninger_MW", "el_tjenesteyting_MW", "el_industri_MW", "el_transport_MW",
+              "fjernvarme_husholdninger_MW", "fjernvarme_tjenesteyting_MW", "ved_MW", "fossilt_drivstoff_MW"]:
         res[k] = fb[k]
     # Fleksibelt forbruk: det som ble kjøpt, pluss det som manglet (så forbruket er det som trengtes,
     # og mangelen en del av det, som for det faste forbruket)
@@ -775,6 +787,17 @@ def simuler(scen, fp, valg, vaer, kurver=False):
         res["spillvarme_datasenter_MW"] = fb["spillvarme_datasenter_MW"].values - brukt
     spillkol = [c for c in res.columns if c.startswith("spillvarme_")]
     res["spillvarme_totalt_MW"] = res[spillkol].sum(axis=1) if spillkol else 0.0
+    # Til energiregnskapet (årssummer i GWh)
+    cop = vplan["cop_datasenter"]
+    res.attrs["energi"] = {
+        "el_fjernvarme": {"datasenter": vplan["el_datasenter"].sum() / 1000,
+                          "varmepumpe": vplan["el_varmepumpe"].sum() / 1000,
+                          "elkjel": m["lading"].get("elkjel", np.zeros(n)).sum() / 1000},
+        "spillvarme_brukt_datasenter": float((vplan["datasenter"] * (cop - 1) / cop).sum()) / 1000 if cop else 0.0,
+        "brensel_gasskjel": varme_gasskjel.sum() / prod["gasskjel"]["virkningsgrad"] / 1000,
+        "vindenergi": vindenergi,
+    }
+    res.attrs["prod"] = prod
     for lg in lagre:
         kol = {"batteri": "batteri_ladenivaa", "bilbatterier": "bilbatterier_ladenivaa",
                "ammoniakk": "hydrogenlager_fylling", "elkjel": "varmelager_fylling"}[lg.navn]

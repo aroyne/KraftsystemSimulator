@@ -27,7 +27,15 @@ from system import FORBRUKSSEKTORER, ForbrukIEnergia, Kraftsystem, Marked, Overs
 from teknologi import Kostnader, Teknologi
 from varme import Termisk, Varmepumper
 
-PROD = produksjon.fra_scenario(scenario.last_scenario())
+SCEN = scenario.last_scenario()
+PROD = produksjon.fra_scenario(SCEN)
+# Kraftverk-fanene starter med kraftverkene Energia har; de andre har standardstørrelsen fra scenarioet
+_BASIS = SCEN["kraftsystem"]["basis_kraftverk"]
+for _n in ["vannkraft", "elvekraft", "vind_land", "havvind", "sol", "kullkraft", "gasskraft", "gassturbin"]:
+    if _BASIS.get(f"{_n}_MW", 0) > 0:
+        PROD[_n]["installert_MW"] = _BASIS[f"{_n}_MW"]
+if "nedborfelt_km2" in _BASIS:
+    PROD["vannkraft"]["nedborfelt_km2"] = _BASIS["nedborfelt_km2"]
 
 # --- Forbruk ---------------------------------------------------------------
 FORBRUK = {

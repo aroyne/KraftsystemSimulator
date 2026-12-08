@@ -355,6 +355,10 @@ class Transport(Sektor):
                 _skyv("elbuss", "Elbusser (%)", 0, 100, round(100 * p["busser"]["elbuss_andel"]), 5),
                 _skyv("elferge", "Elferger (%)", 0, 100, round(100 * p["ferger"]["elferge_andel"]), 5),
             ]),
+            ("Tunge kjøretøy og maskiner", [
+                _skyv(f"tunge_{k}", f"{t['navn']}: elektrisk (%)", 0, 100, round(100 * t["el_andel"]), 5)
+                for k, t in p["tunge"]["typer"].items()
+            ]),
         ]
 
     def tilbakestill(self, input):
@@ -367,6 +371,8 @@ class Transport(Sektor):
         ui.update_slider("km", value=b["km_per_bil_aar"])
         ui.update_slider("elbuss", value=round(100 * p["busser"]["elbuss_andel"]))
         ui.update_slider("elferge", value=round(100 * p["ferger"]["elferge_andel"]))
+        for k, t in p["tunge"]["typer"].items():
+            ui.update_slider(f"tunge_{k}", value=round(100 * t["el_andel"]))
 
     def parametre(self, input):
         p = copy.deepcopy(self.basis)
@@ -375,6 +381,8 @@ class Transport(Sektor):
                                 biler_per_innbygger=input.biler(), km_per_bil_aar=input.km())
         p["busser"]["elbuss_andel"] = input.elbuss() / 100
         p["ferger"]["elferge_andel"] = input.elferge() / 100
+        for k, t in p["tunge"]["typer"].items():
+            t["el_andel"] = input[f"tunge_{k}"]() / 100
         return p
 
     def beregn(self, input, vaer):

@@ -10,6 +10,7 @@ $$\text{kWh/km} = 0{,}18 \cdot \big(1 + 0{,}012 \cdot (15~°\text{C} - T_\text{d
 - **Fossilbil:** 6 liter per 100 km, 9,7 kWh og 2,5 kg CO₂ per liter.
 - **Busser:** 60 km per innbygger per år, elbuss 1,3 kWh/km, lades mest om natten i depot.
 - **Ferger:** 3 lokale elferger, 3 GWh hver per år, lades ved kai om dagen. En dieselferge bruker ca. 2,5 ganger så mye energi.
+- **Tunge kjøretøy og maskiner:** energibehovet regnes som diesel per innbygger og år: lastebiler og varebiler 600 kWh, anleggsmaskiner 400 kWh og beredskap (ambulanse, brann, politi) 20 kWh. Varetransport og anleggsmaskiner går mest på hverdager. I basis er 10 % av varetransporten og 5 % av anleggsmaskinene elektriske. Elektrisk drift bruker ca. 35 % av energien i dieselen, fordi elmotoren er mye mer effektiv enn forbrenningsmotoren, og lades om natten.
 
 ## Kolonnene i CSV-filene
 
@@ -19,4 +20,4 @@ Hver rad er én time; MW er derfor også MWh den timen.
 
 **Varmepumper:** `temperatur_C`, `kildetemperatur_C`, `cop`, `cop_carnot`.
 **Termisk kraft:** `produksjon_MW` (strøm), `fjernvarme_MW`, `fjernvarmebehov_MW`, `brensel_MW`, `spillvarme_MW`, `tap_MW`, `co2_tonn`.
-**Transport:** `el_personbiler_MW`, `el_busser_MW`, `el_ferger_MW`, `el_totalt_MW`, `elbil_kWh_per_km`, `fossilt_drivstoff_MW`, `co2_tonn`.
+**Transport:** `el_personbiler_MW`, `el_busser_MW`, `el_ferger_MW`, `el_tunge_MW`, `el_totalt_MW`, `elbil_kWh_per_km`, `fossilt_drivstoff_MW`, `co2_tonn`.

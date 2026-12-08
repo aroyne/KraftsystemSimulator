@@ -14,7 +14,7 @@ import copy
 import pandas as pd
 from shiny import module, reactive, render, ui
 
-from energia import eksport, klima, kraftsystem, plott, scenario
+from energia import eksport, energiregnskap, klima, kraftsystem, plott, scenario
 from energia.visning import endringer, metadata, tabell_html, tall
 from felles import Sektor, forklaring_ui, skyv, svg_bilde
 from teknologi import KONTROLLER
@@ -632,7 +632,15 @@ INTRO = (
     "vind, litt sol, avfallsforbrenning og gasskraft i reserve.</p>"
 )
 
+def _energiflyt(r, fysisk):
+    tittel = f"Energiflyt på Energia i {r.index[0].year} (GWh)"
+    if fysisk:
+        tittel += ": fysisk energi i vann, vind og sol"
+    return plott.energiflyt(energiregnskap.strommer(r, fysisk), tittel)
+
+
 PLOTT_OVERSIKT = {
+    "Energiflyt": None,   # trenger avkrysningen for det fysiske bildet; se figur() under
     "Strøm per måned": lambda r: plott.kraftsystem_maaned(r),
     "Forbruk per måned": lambda r: plott.maanedlig(r, plott.stabel_sektorer(r) + [
         ("el_fjernvarme_MW", "Fjernvarme (varmepumper, elkjel)", plott.GRAA)]),
@@ -649,14 +657,23 @@ def nokkeltall_oversikt(res):
         t[f"  – {plott.SEKTORNAVN[s].lower()} (GWh)"] = res[f"el_{s}_MW"].sum() / 1000
     if res["el_fjernvarme_MW"].sum() > 0:
         t["  – fjernvarme: varmepumper og elkjel (GWh)"] = res["el_fjernvarme_MW"].sum() / 1000
+    d = SCEN["transport"]["drivstoff"]
     for k, v in kraftsystem.nokkeltall_system(res).items():
-        if k != "Strømforbruk (GWh/år)":
+        if k == "CO₂-utslipp (tonn/år)":
+            # Transporten (bensin og diesel) i tillegg til kraft og fjernvarme. Ved regnes som CO₂-nøytral.
+            transport = res["fossilt_drivstoff_MW"].sum() / d["kWh_per_liter"] * d["co2_kg_per_liter"]
+            t["CO₂-utslipp (tonn/år)"] = v + transport
+            t["  – kraft og fjernvarme (tonn)"] = v
+            t["  – transport: bensin og diesel (tonn)"] = transport
+        elif k != "Strømforbruk (GWh/år)":
             t[k] = v
     return t
 
 
 class Oversikt(Sektor):
     """Hele energisystemet: viser siste kjøring av kraftsystemet, og kan be om en ny."""
+
+    forklaring = ["energiregnskap"]
 
     def __init__(self, system: Kraftsystem):
         self.system = system
@@ -682,11 +699,20 @@ def oversikt_ui(sek: Oversikt):
             class_="d-flex gap-3 align-items-center mb-3",
         ),
         ui.navset_underline(*[ui.nav_panel(navn, value=navn) for navn in PLOTT_OVERSIKT], id="fane"),
+        # Plottet over tabellen, så Sankey-diagrammet får hele bredden
         ui.layout_columns(
-            ui.output_ui("figur", class_="figur"),
-            ui.div(ui.output_ui("tabell"), class_="nokkeltall"),
-            col_widths={"sm": (12, 12), "xl": (7, 5)},
+            ui.div(
+                ui.panel_conditional(
+                    "input.fane === 'Energiflyt'",
+                    ui.input_checkbox("fysisk", "Vis energien i vannet, vinden og solstrålingen (fysisk), ikke "
+                                      "bare strømmen som produseres (som IEA og SSB)", value=False, width="100%")),
+                ui.output_ui("figur", class_="figur"),
+                ui.panel_conditional("input.fane === 'Energiflyt'", ui.output_ui("regnskap")),
+            ),
+            ui.div(ui.output_ui("tabell"), class_="nokkeltall", style="max-width:760px"),
+            col_widths=(12, 12),
         ),
+        forklaring_ui(sek),
         class_="p-3", style="max-width:1400px",
     )
 
@@ -745,6 +771,24 @@ def oversikt_server(input, output, session, sek: Oversikt, aktiv):
         r = res()
         if r is None:
             return None
+        if input.fane() == "Energiflyt":
+            return svg_bilde(_energiflyt(r, input.fysisk()), "Energiflyt", maks_bredde=1150)
         return svg_bilde(PLOTT_OVERSIKT[input.fane()](r), input.fane())
+
+    @render.ui
+    def regnskap():
+        r = res()
+        if r is None:
+            return None
+        o = energiregnskap.oppsummering(energiregnskap.strommer(r, input.fysisk()))
+        slutt, tap = sum(o["sluttbruk"].values()), sum(o["tap"].values())
+        tekst = (f"<b>1. lov:</b> inn {tall(o['inn'] + o['mangel'])} GWh = sluttbruk {tall(slutt)} GWh "
+                 f"+ tap {tall(tap)} GWh. ")
+        if o["inn"] > 0:
+            tekst += f"Av primærenergien ender {tall(100 * slutt / o['inn'])} % som sluttbruk. "
+        if o["mangel"] > 0.5:
+            tekst += (f"<b style='color:#b54708'>{tall(o['mangel'])} GWh strøm eller fjernvarme manglet "
+                      "(rosa).</b>")
+        return ui.p(ui.HTML(tekst), style="max-width:900px", class_="small")
 
     return input

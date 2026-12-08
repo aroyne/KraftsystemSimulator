@@ -218,7 +218,7 @@ def forklaring_ui(sek):
 # ===========================================================================
 
 
-def svg_bilde(fig, alt=""):
+def svg_bilde(fig, alt="", maks_bredde=900):
     """Figuren som SVG i sin egen størrelse (som i matplotlib), skalert av nettleseren.
     SVG i stedet for PNG: da tegner nettleseren selv tekst og linjer, og matplotlibs
     tegnekode i WebAssembly brukes ikke. (Safari mistet tekst og linjer med PNG.)"""
@@ -231,7 +231,7 @@ def svg_bilde(fig, alt=""):
     svg = _FONTFAMILIE_SVG.sub(_FONTFAMILIE, buffer.getvalue().decode("utf-8"))
     b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     return ui.img(src=f"data:image/svg+xml;base64,{b64}", alt=alt,
-                  style="width:100%;height:auto;max-width:900px")
+                  style=f"width:100%;height:auto;max-width:{maks_bredde}px")
 
 
 def _sidepanel_innhold(sek):
