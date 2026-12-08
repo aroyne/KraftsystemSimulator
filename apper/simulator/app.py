@@ -7,7 +7,7 @@ og i nettleseren (uten server) etter   python apper/bygg.py
 den er nå; Energia i dag viser helheten. Varme- og Kraftverk-fanene er «laber» for ett anlegg;
 «Bruk i Energia» i Kraftverk-fanene setter kraftverket inn i Energia.
 
-Fanene ligger i modulene ved siden av: forbruk.py, varme.py, teknologi.py og system.py.
+Fanene ligger i modulene ved siden av: forbruk.py, varme.py, teknologi.py, system.py og lagring.py.
 Rammeverket (panel, nøkkeltall, plott, CSV, «Slik regner modellen») ligger i felles.py.
 """
 
@@ -23,6 +23,7 @@ if not (_her / "energia").exists():
 from energia import produksjon, scenario
 from felles import koble_skyvere, lag_app
 from forbruk import Husholdninger, Industri, Samlet, Tjenesteyting, Transport
+from lagring import Lagring
 from system import (FORBRUKSSEKTORER, Fjernvarme, ForbrukIEnergia, Kraftsystem, Marked, Oversikt, koble_fjernvarme,
                     koble_kraftverk)
 from teknologi import Kostnader, Teknologi
@@ -81,6 +82,11 @@ OPPVARMING = Oppvarming()
 FJERNVARME = Fjernvarme(SYSTEM)
 VARMEPUMPER = Varmepumper()
 
+# --- Scenario: lagre og åpne alt som bestemmer Energia ----------------------
+LAGRING = Lagring([(k, navn, sek) for k, (navn, sek) in FORBRUK.items()]
+                  + [("system", "Eget kraftsystem", SYSTEM), ("fjernvarme", "Fjernvarme og spillvarme", FJERNVARME)],
+                  SYSTEM)
+
 MENY = [
     ("oversikt", "Energia i dag", OVERSIKT),
     ("Forbruk", [(k, navn, sek) for k, (navn, sek) in FORBRUK.items()]
@@ -92,6 +98,7 @@ MENY = [
     ("Kraftverk", [(n, PROD[n]["kortnavn"], KRAFTVERK[n]) for n in FORNYBAR + TERMISK]
      + [("kostnader", "Sammenlign kostnader", KOSTNADER)]),
     ("Kraftsystem", [("system", "Eget kraftsystem", SYSTEM), ("marked", "Kraftmarked", MARKED)]),
+    ("scenario", "Scenario", LAGRING),
 ]
 
 
@@ -107,6 +114,7 @@ def _koble(inputs, session):
     koble_fjernvarme(SYSTEM, FJERNVARME, inputs)
     OPPVARMING.andre = {k: faner[k] for k in ("husholdninger", "tjenesteyting")}
     VARMEPUMPER.husholdninger = faner["husholdninger"]
+    LAGRING.alle = {k: (sek, inputs[k]) for k, _, sek in LAGRING.faner}
 
 
 app = lag_app("Energia – energisystemsimulator", MENY, _koble)

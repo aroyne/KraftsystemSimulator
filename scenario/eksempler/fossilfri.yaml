@@ -1,0 +1,22 @@
+# Ferdig scenario i appen (Scenario → Ferdige scenarioer).
+# Bare det som er endret fra basis står her; alt annet er som i basis (energia_basis.yaml).
+# Testet: ingen timer med mangel på kraft eller fjernvarme i noen av de ti værårene.
+navn: "Fossilfri Energia"
+beskrivelse: "Ingen gass, og all tungtransport går på strøm. Mer vind, batterier, elkjel, varmelager og sjøvannsvarmepumpe."
+rekkefolge: 2
+scenario:
+  transport:
+    tunge_varetransport: 100
+    tunge_anleggsmaskiner: 100
+    tunge_beredskap: 100
+  system:
+    vind_land_MW: 350
+    batteri_MW: 200
+    batteri_MWh: 800
+    gasskraft_MW: 0
+    gassturbin_MW: 0
+  fjernvarme:
+    gasskjel_MW: 0
+    elkjel_MW: 80
+    varmelager_MWh: 2000
+    varmepumpe_fjv_MW: 30

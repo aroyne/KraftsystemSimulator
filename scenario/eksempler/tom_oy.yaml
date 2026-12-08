@@ -1,0 +1,16 @@
+# Ferdig scenario i appen (Scenario → Ferdige scenarioer).
+# Bare det som er endret fra basis står her; alt annet er som i basis (energia_basis.yaml).
+navn: "Tom øy"
+beskrivelse: "Forbruket som i dag, men ingen kraftverk eller fjernvarmeanlegg. Bygg ditt eget system."
+rekkefolge: 1
+scenario:
+  system:
+    vannkraft_MW: 0
+    elvekraft_MW: 0
+    vind_land_MW: 0
+    sol_MW: 0
+    gasskraft_MW: 0
+    gassturbin_MW: 0
+    avfall_andel: 0
+  fjernvarme:
+    gasskjel_MW: 0

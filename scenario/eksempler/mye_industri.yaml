@@ -1,0 +1,13 @@
+# Ferdig scenario i appen (Scenario → Ferdige scenarioer).
+# Bare det som er endret fra basis står her; alt annet er som i basis (energia_basis.yaml).
+# Kraftverkene er som i dag, så det blir mangel på kraft: hva må bygges?
+navn: "Mye industri"
+beskrivelse: "Datasenter (100 MW), ammoniakk (100 000 tonn) og aluminium (50 000 tonn), med kraftverkene som i dag."
+rekkefolge: 3
+scenario:
+  industri:
+    it_last: 100
+    ammoniakk: 100
+    aluminium: 50
+  fjernvarme:
+    datasenter_varme: true
