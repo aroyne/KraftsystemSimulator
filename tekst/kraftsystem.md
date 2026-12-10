@@ -8,7 +8,7 @@ Simuleringen går time for time gjennom året. Hver time:
 4. **Mangel:** er ikke tilgjengelig produksjon og lagring nok, blir noe forbruk ikke dekket. For elbiler med smart lading eller V2G og for fleksibel ammoniakk er mangelen det de faktisk gikk glipp av: kjøringen bilbatteriene ikke fikk dekket og hydrogenet fabrikken manglet. Ladebehovet som står udekket time etter time, telles bare én gang. Dette regnes også med i forbruket, så mangelen er alltid en del av forbruket.
 5. **Overskudd:** sol, vind og avfall som ikke trengs og ikke kan lagres, går tapt. Det samme gjør vann som renner over når magasinet er fullt.
 
-**Vannmagasinet:** fyllingen endres med $\text{tilsig} - \text{produksjon}$. Magasinstørrelsen er en andel av et normalt års tilsig. Året starter med normal fylling for 1. januar.
+**Vannmagasinet:** fyllingen endres med $\text{tilsig} - \text{produksjon}$. Magasinstørrelsen oppgis i millioner m³ vann, og regnes om til energi med fallhøyden og virkningsgraden. Året starter med normal fylling for 1. januar.
 
 **Batterier:** energi (MWh) og effekt (MW) velges hver for seg. 90 % av strømmen kommer tilbake (tur–retur).
 

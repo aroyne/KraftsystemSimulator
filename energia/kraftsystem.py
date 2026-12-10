@@ -104,8 +104,8 @@ def ingen_kraftverk(scen):
     pr = scen["produksjon"]
     return {
         "vind_land_MW": 0, "havvind_MW": 0, "sol_MW": 0, "elvekraft_MW": 0,
-        "vannkraft_MW": 0, "nedborfelt_km2": 1000,
-        "magasin_andel": pr["vannkraft"]["magasin_andel_av_aarstilsig"],
+        "vannkraft_MW": 0, "nedborfelt_km2": pr["vannkraft"]["nedborfelt_km2"],
+        "magasin_mill_m3": pr["vannkraft"]["magasin_mill_m3"],
         "kjernekraft_type": pr["kjernekraft"]["type"], "kjernekraft_antall": 0,
         "kullkraft_MW": 0, "gasskraft_MW": 0, "gassturbin_MW": 0, "avfall_andel": 0.0,
         "batteri_MWh": 0, "batteri_MW": 0,
@@ -135,7 +135,7 @@ def produksjonsparametre(scen, valg):
     for n in ["vind_land", "havvind", "sol", "vannkraft", "kullkraft", "gasskraft", "gassturbin"]:
         prod[n]["installert_MW"] = valg[f"{n}_MW"]
     prod["vannkraft"]["nedborfelt_km2"] = valg["nedborfelt_km2"]
-    prod["vannkraft"]["magasin_andel_av_aarstilsig"] = valg["magasin_andel"]
+    prod["vannkraft"]["magasin_mill_m3"] = valg["magasin_mill_m3"]
     # Elvekraft: nedbørfeltet skaleres med størrelsen på kraftverket
     e = prod["elvekraft"]
     e["nedborfelt_km2"] = e["nedborfelt_km2"] * valg["elvekraft_MW"] / e["installert_MW"]
@@ -665,8 +665,7 @@ def simuler(scen, fp, valg, vaer, kurver=False):
     vannk = None
     pv = prod["vannkraft"]
     if pv["installert_MW"] > 0:
-        normalaar = vann.normalaarstilsig_GWh(pv)
-        M_maks = pv["magasin_andel_av_aarstilsig"] * normalaar * 1000
+        M_maks = vann.magasin_GWh(pv) * 1000
         if M_maks > 0:
             normal = normal_fyllingsgrad(pv, M_maks, ks["vannverdi"]["laveste_normalfylling"])
         else:

@@ -441,11 +441,13 @@ produksjon:
   vannkraft:
     navn: "Vannkraft med magasin"
     kortnavn: "Vannkraft"
-    nedborfelt_km2: 2000
-    installert_MW: 1000
-    magasin_andel_av_aarstilsig: 0.7   # magasinet rommer 70 % av et normalårs tilsig
-    fallhoyde_m: 500
-    virkningsgrad: 0.90
+    # Inspirert av Svartisen kraftverk, men med mindre vannføring (80 m³/s) og magasin.
+    # HRV 585 moh, LRV 460 moh; modellen regner med den gjennomsnittlige fallhøyden hele tiden.
+    nedborfelt_km2: 610                # gir en kapasitetsfaktor på ca. 45 % i et normalår
+    installert_MW: 371                 # 80 m³/s · 543 m · 9,81 m/s² · 0,87
+    magasin_mill_m3: 1000              # oppdemmet volum (millioner m³), ca. 1290 GWh strøm
+    fallhoyde_m: 543
+    virkningsgrad: 0.87
     startfylling: 0.65                 # fyllingsgrad 1. januar
     nedborsfaktor: 1.5                 # fjellet får mer nedbør enn Landvik
     avrenningsfaktor: 0.8              # resten fordamper
@@ -548,12 +550,12 @@ produksjon:
 kraftsystem:
   # --- Kraftverkene på Energia i dag ------------------------------------------
   # Mest vannkraft, som i Norge, pluss vind, litt sol og avfallsforbrenning.
-  # Gasskraften og gassturbinen er reserve for tørre år og står nesten alltid stille.
-  # Uten kabel til fastlandet renner mye vann over i våte år.
+  # Vannkraften kan dekke ca. 75 % av strømforbruket i et normalår.
+  # Gasskraften og gassturbinen er reserve for tørre år og står stille i de fleste årene.
   # Det som ikke står her, er 0 (se ingen_kraftverk i energia/kraftsystem.py).
   basis_kraftverk:
-    vannkraft_MW: 400
-    nedborfelt_km2: 1000
+    vannkraft_MW: 371
+    nedborfelt_km2: 610
     elvekraft_MW: 60
     vind_land_MW: 200
     sol_MW: 50                       # MWp

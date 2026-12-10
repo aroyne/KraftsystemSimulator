@@ -4,7 +4,9 @@
 
 $$E = \rho\,g\,h\,\eta \qquad (\rho = 1000~\text{kg/m}^3,\; g = 9{,}81~\text{m/s}^2)$$
 
-Med 500 m fallhøyde gir 1 m³ vann ca. 1,2 kWh. Nedbøren i fjellet kommer som snø om vinteren og smelter om våren. Et magasin lagrer vannet til det trengs; et elvekraftverk må produsere det elva gir.
+Med 543 m fallhøyde og 87 % virkningsgrad gir 1 m³ vann ca. 1,3 kWh. Nedbøren i fjellet kommer som snø om vinteren og smelter om våren. Et magasin lagrer vannet til det trengs; et elvekraftverk må produsere det elva gir.
+
+Vannstanden i magasinet varierer mellom høyeste og laveste regulerte vannstand (HRV 585 moh. og LRV 460 moh.). Modellen forenkler dette og regner med den gjennomsnittlige fallhøyden, 543 m, hele tiden. Magasinet oppgis i millioner m³ vann.
 
 **Vind.** Effekten i vinden som blåser gjennom rotoren er
 

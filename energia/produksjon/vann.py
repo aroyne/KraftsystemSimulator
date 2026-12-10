@@ -11,7 +11,7 @@ Vannkraft.
 2. Energi. Vann som faller høyden h gir energien E = m · g · h. Med
    virkningsgrad η blir hver kubikkmeter vann til
        E = ρ · g · h · η     (ρ = 1000 kg/m³, g = 9,81 m/s²)
-   Med 500 m fallhøyde og η = 0,9 gir 1 m³ vann ca. 1,2 kWh.
+   Med 543 m fallhøyde og η = 0,87 gir 1 m³ vann ca. 1,3 kWh.
 
 3. Magasin. Vannet kan lagres og brukes når det trengs. Her produserer
    kraftverket jevnt gjennom året (normalårets snittilsig). Blir magasinet fullt,
@@ -34,6 +34,11 @@ FORSINKELSE_TIMER = 10 * 24  # tidskonstant for myr, grunnvann og innsjøer
 
 def kWh_per_m3(p):
     return RHO * G * p["fallhoyde_m"] * p["virkningsgrad"] / 3.6e6
+
+
+def magasin_GWh(p):
+    """Energien i et fullt magasin, regnet som strøm ut av kraftverket."""
+    return p["magasin_mill_m3"] * kWh_per_m3(p)  # mill. m³ · kWh/m³ = GWh
 
 
 def _snø_og_avrenning(nedbor_mm, T_felt, p):
@@ -132,9 +137,9 @@ def beregn(prod, vaer, navn="vannkraft"):
     t = tilsig(p, vaer)
     res = t.copy()
 
-    if "magasin_andel_av_aarstilsig" in p:  # magasinkraftverk
+    if "magasin_mill_m3" in p:  # magasinkraftverk
         normal = normalaarstilsig_GWh(p)
-        magasin = p["magasin_andel_av_aarstilsig"] * normal
+        magasin = magasin_GWh(p)
         jevn_MW = normal * 1000 / 8760
         produksjon, fylling, flomtap = kjor_magasin(
             t["tilsig_MW"].values, np.full(len(t), jevn_MW), magasin,

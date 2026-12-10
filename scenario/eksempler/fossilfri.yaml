@@ -12,7 +12,7 @@ scenario:
   system:
     vind_land_MW: 350
     batteri_MW: 200
-    batteri_MWh: 800
+    batteri_MWh: 1000
     gasskraft_MW: 0
     gassturbin_MW: 0
   fjernvarme:
