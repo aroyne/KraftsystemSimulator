@@ -778,7 +778,7 @@ ANDRE = {
     "sol": ["helning_grader"],
     "vannkraft": ["fallhoyde_m"],
     "elvekraft": ["nedborfelt_km2", "installert_MW", "fallhoyde_m"],
-    "kjernekraft": ["revisjon_dager"],
+    "kjernekraft": ["revisjon_dager"],   # bare hvis den er endret fra basis for reaktortypen
 }
 # Driftstimene for kull og gass følger ikke med: i kraftsystemet bestemmer markedet driften.
 
@@ -828,7 +828,13 @@ def _koble_ett(system, navn, sek, inputs):
                 ui.update_select("system-kjernekraft_type", selected=p["type"])
             tek = dict(system.teknologi())
             if navn in ANDRE:
-                tek[navn] = {k: p[k] for k in ANDRE[navn]}
+                if navn == "kjernekraft":
+                    # Bare hvis revisjonen er endret, så basisverdien ellers følger reaktortypen
+                    d = p["typer"][p["type"]]["revisjon_dager"]
+                    endret = d != PROD[navn]["typer"][p["type"]]["revisjon_dager"]
+                    tek[navn] = {"revisjon_dager": d} if endret else {}
+                else:
+                    tek[navn] = {k: p[k] for k in ANDRE[navn]}
             system.teknologi.set(tek)
         storrelse = (f"{p['antall_enheter']} reaktorer" if navn == "kjernekraft"
                      else f"{tall(p['installert_MW'])} MW")

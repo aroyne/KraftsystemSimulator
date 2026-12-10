@@ -73,13 +73,29 @@ class Teknologi(Sektor):
     def _brensel(self):
         return self.p_basis.get("brensel")
 
+    def _basis(self, navn, type=None):
+        """Basisverdien for en skyveknapp. Revisjonen avhenger av reaktortypen."""
+        p = self.p_basis
+        if navn == "revisjon_dager":
+            return p["typer"][type or p["type"]][navn]
+        return p[navn]
+
+    def server(self, input):
+        if self.navn != "kjernekraft":
+            return
+
+        @reactive.effect
+        @reactive.event(input.type, ignore_init=True)
+        def _ny_reaktortype():
+            ui.update_slider("revisjon_dager", value=self._basis("revisjon_dager", input.type()))
+
     def kontroller(self):
         p = self.p_basis
         elementer = []
         if self.navn == "kjernekraft":
             elementer.append(ui.input_select("type", "Reaktortype",
                                              {k: v["navn"] for k, v in p["typer"].items()}, selected=p["type"]))
-        elementer += [skyv(s[0], s[1], s[2], s[3], _til_skyv(s, p[s[0]]), s[4]) for s in self.spek]
+        elementer += [skyv(s[0], s[1], s[2], s[3], _til_skyv(s, self._basis(s[0])), s[4]) for s in self.spek]
         b = self._brensel()
         if b is None:
             return [(None, elementer)]
@@ -102,7 +118,7 @@ class Teknologi(Sektor):
         if self.navn == "kjernekraft":
             ui.update_select("type", selected=p["type"])
         for s in self.spek:
-            ui.update_slider(s[0], value=_til_skyv(s, p[s[0]]))
+            ui.update_slider(s[0], value=_til_skyv(s, self._basis(s[0])))
         b = self._brensel()
         if b is not None:
             ui.update_slider("brenselspris", value=self.prod_basis["brensel"][b]["pris_NOK_per_kWh"])
@@ -114,7 +130,10 @@ class Teknologi(Sektor):
         if self.navn == "kjernekraft":
             prod[self.navn]["type"] = input.type()
         for s in self.spek:
-            prod[self.navn][s[0]] = _fra_skyv(s, input[s[0]]())
+            p = prod[self.navn]
+            if s[0] == "revisjon_dager":
+                p = p["typer"][p["type"]]
+            p[s[0]] = _fra_skyv(s, input[s[0]]())
         b = self._brensel()
         if b is not None:
             prod["brensel"][b]["pris_NOK_per_kWh"] = input.brenselspris()

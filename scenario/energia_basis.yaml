@@ -486,12 +486,13 @@ produksjon:
     type: stor                         # stor eller smr
     typer:
       stor: {navn: "Stor reaktor", effekt_per_enhet_MW: 1100,
-             investering_MNOK_per_MW: 95, fast_drift_MNOK_per_MW_aar: 1.3}
+             investering_MNOK_per_MW: 95, fast_drift_MNOK_per_MW_aar: 1.3,
+             revisjon_dager: 30}        # årlig stans for vedlikehold og nytt brensel
       smr:  {navn: "Små modulære reaktorer (SMR)", effekt_per_enhet_MW: 300,
-             investering_MNOK_per_MW: 120, fast_drift_MNOK_per_MW_aar: 1.5}
+             investering_MNOK_per_MW: 120, fast_drift_MNOK_per_MW_aar: 1.5,
+             revisjon_dager: 15}        # leverandørmål for BWRX-300: 10–15 dager; lite driftserfaring
     antall_enheter: 1
     tilgjengelighet: 0.97              # utenom revisjon
-    revisjon_dager: 30                 # årlig stans for vedlikehold og nytt brensel
     revisjon_start_dag: 152            # 1. juni; flere enheter tar revisjon etter hverandre
     minstelast: 0.5                    # kan reguleres ned til 50 %
     variabel_NOK_per_kWh: 0.10         # uranbrensel, avfall og vedlikehold

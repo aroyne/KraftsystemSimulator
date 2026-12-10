@@ -12,16 +12,22 @@ import numpy as np
 import pandas as pd
 
 
+def revisjon_dager(p):
+    """Revisjon per år: verdien for reaktortypen, hvis ikke p har en egen verdi («Bruk i Energia»)."""
+    return p.get("revisjon_dager", p["typer"][p["type"]]["revisjon_dager"])
+
+
 def beregn(prod, vaer, navn="kjernekraft"):
     p = prod[navn]
     t = p["typer"][p["type"]]
+    revisjon = revisjon_dager(p)
     effekt = t["effekt_per_enhet_MW"]
     dag = vaer.index.dayofyear.values
 
     tilgjengelig = np.zeros(len(vaer))
     for enhet in range(p["antall_enheter"]):
-        start = p["revisjon_start_dag"] + enhet * p["revisjon_dager"]
-        i_revisjon = (dag >= start) & (dag < start + p["revisjon_dager"])
+        start = p["revisjon_start_dag"] + enhet * revisjon
+        i_revisjon = (dag >= start) & (dag < start + revisjon)
         tilgjengelig += np.where(i_revisjon, 0.0, effekt * p["tilgjengelighet"])
 
     installert = effekt * p["antall_enheter"]

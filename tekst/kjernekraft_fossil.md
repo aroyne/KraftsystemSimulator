@@ -1,6 +1,6 @@
 ## Slik regner modellen
 
-**Kjernekraft** produserer jevnt hele året, unntatt under den årlige revisjonen (vedlikehold og bytte av brensel). Nesten alle kostnadene er knyttet til å bygge kraftverket.
+**Kjernekraft** produserer jevnt hele året, unntatt under den årlige revisjonen (vedlikehold og bytte av brensel). Modellen regner med 30 dager for en stor reaktor og 15 dager for en SMR. Tallet for SMR bygger på leverandørenes mål, siden det finnes lite driftserfaring. Nesten alle kostnadene er knyttet til å bygge kraftverket.
 
 **Kull og gass.** Bare 40–58 % av energien i brenselet blir til strøm; resten blir spillvarme (se *Varme → Varmekraftverk*). Når brenselet brennes, slippes CO₂ ut.
 
